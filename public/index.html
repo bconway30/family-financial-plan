@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="stylesheet" href="/app.css">
-<script src="/app.js" defer></script>
+<script type="module" src="/app.js"></script>
 </head>
 <body>
 <header class="top">
@@ -26,13 +26,40 @@
   <section id="view-dashboard" class="view">
     <div class="card">
       <h2>Total balance</h2>
-      <p class="big muted">—</p>
-      <p class="muted">Balances, contributions vs. gains, mix vs. target and risk cards arrive in Phase 5.</p>
+      <p class="big" id="dashTotal">—</p>
+      <p class="muted small" id="dashAsOf"></p>
+      <p class="muted small">From the latest upload of each account. Daily prices arrive in Phase 3; contributions vs. gains, mix and risk in Phase 5.</p>
     </div>
+    <div id="dashGoals"></div>
   </section>
 
   <section id="view-accounts" class="view" hidden>
-    <div class="card"><h2>Accounts</h2><p class="muted">Accounts and uploads arrive in Phase 2.</p></div>
+    <div class="card">
+      <h2>All accounts</h2>
+      <p class="big" id="accTotal">—</p>
+      <p class="muted small" id="accAsOf"></p>
+      <div class="row">
+        <a class="btn" href="#upload" id="uploadBtn" hidden>Upload a file</a>
+        <a class="btn ghost" href="/templates/upload-template.xlsx" download="Family Financial Plan - upload template.xlsx">Get the template</a>
+      </div>
+    </div>
+    <div id="accGroups"></div>
+  </section>
+
+  <section id="view-account" class="view" hidden>
+    <a href="#accounts" class="back">‹ Accounts</a>
+    <div id="acctBody"></div>
+  </section>
+
+  <section id="view-upload" class="view" hidden>
+    <a href="#accounts" class="back">‹ Accounts</a>
+    <div class="card">
+      <h2>Upload a file</h2>
+      <p class="muted small">Use the upload template (.xlsx) or a .csv with the same column headings. The file is read on this device; only the rows are sent.</p>
+      <input type="file" id="fileInput" accept=".xlsx,.csv">
+      <p id="uploadMsg" class="msg" role="status"></p>
+    </div>
+    <div id="uploadPreview"></div>
   </section>
 
   <section id="view-goals" class="view" hidden>
@@ -44,6 +71,12 @@
       <h2>Signed in</h2>
       <p id="meEmail">—</p>
       <p class="muted">Role: <span id="meRole">—</span></p>
+    </div>
+    <div class="card" id="sampleCard" hidden>
+      <h2>Made-up sample data</h2>
+      <p class="muted small">Preview site only. Replaces all accounts, holdings and contributions here with invented numbers for testing.</p>
+      <button type="button" id="sampleBtn">Load sample data</button>
+      <p id="sampleMsg" class="msg" role="status"></p>
     </div>
     <div class="card" id="usersCard" hidden>
       <h2>People</h2>

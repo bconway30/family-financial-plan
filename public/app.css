@@ -22,3 +22,26 @@ button.link{background:none;border:none;color:var(--bad);padding:.3rem .2rem;min
 .tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 .tabs button{flex:1;background:none;border:none;border-radius:0;color:var(--muted);font-weight:600;font-size:.82rem;padding:.8rem 0;min-height:3.2rem}
 .tabs button.on{color:var(--brand)}
+.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;font-weight:600;border-radius:.55rem;padding:.5rem .8rem;min-height:2.6rem;background:var(--brand);color:var(--card);border:1px solid var(--brand);margin-top:.6rem}
+.btn.ghost,button.ghost{background:none;color:var(--brand)}
+.back{display:inline-block;color:var(--brand);text-decoration:none;font-weight:600;margin:0 0 .7rem}
+.group{margin:0 0 1rem}
+.group h3{display:flex;justify-content:space-between;margin:.2rem .2rem .4rem;font-size:.95rem;color:var(--muted)}
+.rowlink{display:flex;align-items:center;gap:.6rem;padding:.75rem 1rem;background:var(--card);border:1px solid var(--line);border-top:none;color:inherit;text-decoration:none}
+.rowlink:first-of-type{border-top:1px solid var(--line);border-radius:.9rem .9rem 0 0}
+.rowlink:last-of-type{border-radius:0 0 .9rem .9rem}
+.rowlink:only-of-type{border-radius:.9rem}
+.rowlink .main{flex:1;min-width:0}
+.rowlink .name{font-weight:600;overflow-wrap:anywhere}
+.amt{font-variant-numeric:tabular-nums;font-weight:600;text-align:right;white-space:nowrap}
+.sub{color:var(--muted);font-size:.83rem}
+table.t{width:100%;border-collapse:collapse;font-size:.88rem}
+table.t th{text-align:left;color:var(--muted);font-weight:600;padding:.35rem .25rem;border-bottom:1px solid var(--line)}
+table.t td{padding:.45rem .25rem;border-bottom:1px solid var(--line);vertical-align:top}
+table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{display:inline-block;font-size:.7rem;font-weight:700;padding:.05rem .35rem;border-radius:.3rem;background:var(--line);color:var(--muted);margin-left:.3rem}
+.spark{width:100%;height:70px;display:block;margin:.4rem 0}
+.spark path{fill:none;stroke:var(--accent);stroke-width:2}
+.err{color:var(--bad)}
+ul.plain{margin:.3rem 0;padding-left:1.1rem}
+input[type=file]{width:100%;margin-top:.6rem}

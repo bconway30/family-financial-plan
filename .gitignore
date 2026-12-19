@@ -12,3 +12,4 @@ node_modules/
 !tests/fixtures/**/*.csv
 !templates/**/*.csv
 !templates/**/*.xlsx
+!public/templates/*.xlsx
