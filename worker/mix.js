@@ -14,7 +14,7 @@ export function profileOf(sec) {
     return { stocks: st / 100, bonds: bd / 100, cash: ca / 100, unknown: rest / 100, regions: reg, china: (+sec.china_pct || 0) / 100,
       source: sec.profile_source || "profile" };
   }
-  if (sec.price_source === "cash" || /money market|money fund|value advantage|government money/.test(n))
+  if (sec.price_source === "cash" || /^cash\b|\bcash (balance|sweep|account)\b|\bsweep\b|money market|money fund|value advantage|government money|\bcore position\b/.test(n))
     return { stocks: 0, bonds: 0, cash: 1, unknown: 0, regions: null, china: 0, source: "assumed cash" };
   if (/stable value|tiaa traditional|^g fund\b/.test(n))
     return { stocks: 0, bonds: 1, cash: 0, unknown: 0, regions: null, china: 0, source: "assumed bond-like" };

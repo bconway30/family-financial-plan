@@ -19,6 +19,8 @@ test("glide path: 70% stocks in 2026 to 45% in 2051, about one point a year", ()
 
 test("profiles: entered numbers win; cash and stable value are assumed; anything else is unknown, not guessed", () => {
   assert.equal(profileOf({ name: "Schwab Value Advantage Money Fund" }).cash, 1);
+  for (const name of ["Cash", "cash", "Cash balance", "Bank sweep", "Cash & Cash Investments"]) assert.equal(profileOf({ name }).cash, 1, name);
+  assert.equal(profileOf({ name: "Cashmere Growth Fund" }).unknown, 1);
   assert.equal(profileOf({ name: "Stable Value Fund (CIT)" }).bonds, 1);
   assert.equal(profileOf({ name: "TIAA Traditional" }).bonds, 1);
   assert.equal(profileOf({ name: "G Fund" }).bonds, 1);
