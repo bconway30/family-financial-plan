@@ -1,0 +1,14 @@
+.dev.vars
+.dev.vars.*
+.env*
+.wrangler/
+node_modules/
+*.log
+.DS_Store
+# Real provider exports never belong in the repo
+*.xlsx
+*.xls
+*.csv
+!tests/fixtures/**/*.csv
+!templates/**/*.csv
+!templates/**/*.xlsx
