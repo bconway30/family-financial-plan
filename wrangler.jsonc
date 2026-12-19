@@ -1,0 +1,28 @@
+// Cloudflare Workers config. The worker (worker/index.js) runs first on every request: it checks the Cloudflare
+// Access token, looks up the user's role, then serves the app (public/) or the API (/api/*). Data lives in D1.
+// Production ("family-financial-plan", database ffp-db) deploys from main through Cloudflare's Git build:
+//   Build command: (none)      Deploy command: npx wrangler deploy
+// Preview ("family-financial-plan-preview", database ffp-db-preview) is deployed from any other branch by
+// .github/workflows/setup.yml, which also creates both databases and applies migrations/.
+// Worker secrets (set in the Cloudflare dashboard, never in Git): ACCESS_TEAM_DOMAIN, ACCESS_AUD, ADMIN_EMAIL.
+// Database ids are not secrets. If a database is ever recreated, the setup workflow prints the new ids in its summary.
+{
+  "name": "family-financial-plan",
+  "compatibility_date": "2026-11-28",
+  "main": "worker/index.js",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [{ "binding": "DB", "database_name": "ffp-db", "database_id": "2d4bd834-b62e-4639-ada8-eae9a357ae9c", "migrations_dir": "migrations" }],
+  "vars": { "ENV_NAME": "production" },
+  "observability": { "enabled": true },
+  "env": {
+    "preview": {
+      "name": "family-financial-plan-preview",
+      "workers_dev": true,
+      "preview_urls": false,
+      "d1_databases": [{ "binding": "DB", "database_name": "ffp-db-preview", "database_id": "883c136c-cc9b-4dbf-92d7-60227cf4162d", "migrations_dir": "migrations" }],
+      "vars": { "ENV_NAME": "preview" }
+    }
+  }
+}
