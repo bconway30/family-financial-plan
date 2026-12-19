@@ -48,9 +48,9 @@ const FUNDS = [
   ["BC NY 529", "Target Enrollment 2034/2035 Portfolio", null, 1520.3, 15.62, 0.06, "One-time deposit"],
   ["CC NY 529", "Target Enrollment 2036/2037 Portfolio", null, 980, 14.88, 0.07, "One-time deposit"],
   ["TC NY 529", "Target Enrollment 2036/2037 Portfolio", null, 975.5, 14.88, 0.07, "One-time deposit"],
-  ["BC Virginia 529", "Target Enrollment 2034 Portfolio", null, 410, 21.3, 0.06, null],
-  ["CC Virginia 529", "Target Enrollment 2037 Portfolio", null, 305, 19.95, 0.07, null],
-  ["TC Virginia 529", "Target Enrollment 2037 Portfolio", null, 300.2, 19.95, 0.07, null],
+  ["BC Virginia 529", "Target Enrollment 2033 Portfolio", null, 410, 21.3, 0.06, null],
+  ["CC Virginia 529", "Target Enrollment 2036 Portfolio", null, 305, 19.95, 0.07, null],
+  ["TC Virginia 529", "Target Enrollment 2036 Portfolio", null, 300.2, 19.95, 0.07, null],
 ];
 
 export function sampleDates() {

@@ -74,7 +74,7 @@ function fakeSources(today) {
     tsp: async (syms, from) => { calls.push("tsp"); return Object.fromEntries(syms.map(s => [s, series(from, 20, 0.0001)])); },
     nyFunds: async () => { calls.push("nyFunds"); return [{ fundId: 1003050, fundName: "Target Enrollment 2034/2035 Portfolio" }, { fundId: 1003052, fundName: "Target Enrollment 2036/2037 Portfolio" }]; },
     ny: async id => { calls.push("ny:" + id); return [{ date: today, close: 16, adj: 16 }]; },
-    va: async slug => { calls.push("va:" + slug); if (slug === "2037") throw new Error("404"); return [{ date: today, close: 22, adj: 22 }]; },
+    va: async slug => { calls.push("va:" + slug); if (slug === "2036") throw new Error("404"); return [{ date: today, close: 22, adj: 22 }]; },
   } };
 }
 
@@ -85,7 +85,7 @@ test("nightly run: maps feeds, stores prices, writes a value per account per wee
   const { sources, calls } = fakeSources(today);
   const r = await run({ q, sources, today, from: "2022-09-23", log: () => {} });
   assert.equal(r.status, "partial");                                           // SWISX empty, VA 2037 404, EXMPL placeholder
-  assert.ok(r.summary.problems.some(p => p.startsWith("SWISX")) && r.summary.problems.some(p => p.startsWith("VA529:2037")) && r.summary.problems.some(p => p.startsWith("EXMPL")));
+  assert.ok(r.summary.problems.some(p => p.startsWith("SWISX")) && r.summary.problems.some(p => p.startsWith("VA529:2036")) && r.summary.problems.some(p => p.startsWith("EXMPL")));
   assert.ok(calls.includes("tiingo:TRRMX"), "proxy for the 2050 Trust is priced");
   assert.equal(calls.filter(c => c === "tsp").length, 1, "one TSP download for all TSP funds");
 
@@ -93,7 +93,7 @@ test("nightly run: maps feeds, stores prices, writes a value per account per wee
   assert.deepEqual(feeds["C Fund"], ["TSP:C Fund", null]);
   assert.deepEqual(feeds["L 2050 Fund"], ["TSP:L 2050", null]);
   assert.deepEqual(feeds["Target Enrollment 2034/2035 Portfolio"], ["NY529:1003050", null]);
-  assert.deepEqual(feeds["Target Enrollment 2034 Portfolio"], ["VA529:2034", null]);
+  assert.deepEqual(feeds["Target Enrollment 2033 Portfolio"], ["VA529:2033", null]);
   assert.deepEqual(feeds["Retirement 2050 Trust (CIT)"], [null, "TRRMX"]);
 
   const days = P.weekdays("2022-12-30", today).length;                         // first sample snapshot is 2022-12-31 (Saturday)

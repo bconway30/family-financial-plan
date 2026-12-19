@@ -18,8 +18,10 @@ The design spec is a separate document the owner keeps; `docs/` holds the operat
 - One small step per branch and pull request; test on the preview site; **ask the owner before merging**.
 - Run `npm test` before every commit; it must pass.
 - Schema changes are new numbered files in `migrations/`; never edit an applied one.
-- Secrets live only in Worker secrets (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ADMIN_EMAIL`, later `PRICE_API_KEY`).
-  Local values go in `.dev.vars`, which is git-ignored.
+- Secrets live only in Worker secrets (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ADMIN_EMAIL`) and GitHub repo secrets
+  (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ADMIN_EMAIL`, `SPOUSE_EMAIL`, `TIINGO_API_KEY`). Local values go in `.dev.vars`, which is git-ignored.
+- Prices: `scripts/nightly.mjs`, run by `.github/workflows/nightly.yml` (GitHub Actions, not a Worker cron: the free Worker
+  CPU limit is too small). It sends only ticker symbols / fund ids out. Tiingo's free plan is personal use only.
 - The worker fails closed: no valid Access token, no configured Access settings, or no role → 403.
 - `bconway30/Course-Factory` is reference only: never change it, never read its `.dev.vars` or anything
   under `ee-ai-hardware`.
