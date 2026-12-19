@@ -69,7 +69,7 @@ export async function deleteSnapshot(env, id) {
 }
 
 export async function wipeData(env) {
-  await env.DB.batch(["daily_values", "payday_schedules", "holdings", "snapshots", "cash_flows", "securities", "accounts"].map(t => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(["perf_cache", "daily_values", "payday_schedules", "holdings", "snapshots", "cash_flows", "securities", "accounts"].map(t => env.DB.prepare(`DELETE FROM ${t}`)));
 }
 
 // Prices panel: recent job runs and where each security's price comes from.
@@ -95,4 +95,20 @@ export async function setFeed(env, id, feed, proxy) {
     await env.DB.prepare(`DELETE FROM daily_values WHERE account_id IN (SELECT sn.account_id FROM holdings h JOIN snapshots sn ON sn.id = h.snapshot_id
       WHERE h.security_id = ?)`).bind(id).run();      // recomputed by the next price run
   return (r.meta && r.meta.changes) || 0;
+}
+
+// Performance figures stored by the nightly job. One scope with its chart, or a period's summary table.
+const PERIOD_OK = ["1M", "3M", "YTD", "1Y", "ALL"];
+export async function performance(env, period, scope) {
+  if (!PERIOD_OK.includes(period)) period = "YTD";
+  const parse = r => r && { ...JSON.parse(r.data), computed_at: r.computed_at };
+  if (scope) {
+    const r = await env.DB.prepare("SELECT data, computed_at FROM perf_cache WHERE scope = ? AND period = ?").bind(scope, period).first();
+    return { period, scope, perf: parse(r) };
+  }
+  const rows = (await env.DB.prepare("SELECT scope, data, computed_at FROM perf_cache WHERE period = ? AND (scope = 'all' OR scope LIKE 'goal:%')")
+    .bind(period).all()).results;
+  const all = rows.find(r => r.scope === "all");
+  return { period, all: parse(all), goals: rows.filter(r => r.scope.startsWith("goal:")).map(r => {
+    const p = parse(r); delete p.series; return { goal: r.scope.slice(5), ...p }; }) };
 }

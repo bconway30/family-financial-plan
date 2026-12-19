@@ -162,3 +162,26 @@ test("write savings: re-uploading the same workbook writes nothing; one changed 
   const earliest = (await q("SELECT MIN(date) AS d FROM prices"))[0].d;
   assert.ok(earliest >= "2026-09-20", `prices start near the first upload, not 2022: ${earliest}`);
 });
+
+test("nightly stores performance for the household, each goal and each account; a repeat run writes none", async () => {
+  const env = makeEnv(), q = qFor(env), today = "2026-12-18";
+  await commit(env, validate(samplePayload(), [], "2026-12-31"), { source: "sample", by: "test" });
+  const { sources, calls } = fakeSources(today);
+  const r = await run({ q, sources, today, from: null, log: () => {} });
+  assert.ok(calls.includes("tiingo:SPY"), "benchmark priced");
+  const n = (await q("SELECT COUNT(*) AS n FROM perf_cache"))[0].n;
+  assert.equal(n, (1 + 6 + 18) * 5);
+  assert.equal(r.summary.perf, n);
+  const { performance } = await import("../worker/accounts.js");
+  const ytd = await performance(env, "YTD");
+  assert.equal(ytd.goals.length, 6);
+  assert.ok(ytd.all.series.length > 10 && ytd.all.added_cents > 0);
+  assert.equal(ytd.goals.find(g => g.goal === "Retirement").series, undefined);
+  // Internal transfers (RSU sale -> brokerage) cancel out inside the household and the goal.
+  const gi = ytd.goals.find(g => g.goal === "General investing");
+  const flows = await q("SELECT type, amount_cents FROM cash_flows f JOIN accounts a ON a.id = f.account_id WHERE a.goal = 'General investing'");
+  const external = flows.filter(f => !f.type.startsWith("Transfer")).reduce((t, f) => t + f.amount_cents, 0);
+  assert.equal(gi.added_cents, external);
+  const again = await run({ q, sources: fakeSources(today).sources, today, from: null, log: () => {} });
+  assert.equal(again.summary.perf, 0);
+});

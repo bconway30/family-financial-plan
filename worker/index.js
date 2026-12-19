@@ -5,6 +5,7 @@
 //              DELETE /api/snapshots/<id>      admin or editor (undo one account's upload for one date)
 //              GET /api/pricing                any signed-in user (price job runs, price source per security)
 //              PUT /api/securities/<id>        admin or editor (set price feed / proxy by hand)
+//              GET /api/performance?period=&scope=  any signed-in user (stored by the nightly job)
 //              GET /api/contributions          any signed-in user (estimates to confirm, recent, payday schedules)
 //              POST /api/contributions         admin or editor (add a contribution; confirmed)
 //              PUT/DELETE /api/contributions/<id>  admin or editor (confirm / change amount / dismiss or delete)
@@ -120,6 +121,11 @@ async function api(req, env, url, user) {
   }
 
   if (path === "/api/pricing" && method === "GET") return json(await Q.pricing(env));
+  if (path === "/api/performance" && method === "GET") {
+    const scope = url.searchParams.get("scope");
+    if (scope && !/^(all|goal:[\w ()\-]{1,40}|account:\d{1,9})$/.test(scope)) return json({ error: "bad_scope" }, 400);
+    return json(await Q.performance(env, url.searchParams.get("period") || "YTD", scope));
+  }
 
   if (path === "/api/contributions" && method === "GET") return json(await S.contributionsView(env));
   if ((path === "/api/contributions" || path.startsWith("/api/contributions/") || path === "/api/schedules" || path.startsWith("/api/schedules/"))

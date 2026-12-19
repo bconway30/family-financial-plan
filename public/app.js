@@ -43,6 +43,51 @@ function route() {
      more: showMore }[name] || (() => {}))();
 }
 
+// ---------- performance ----------
+const PERIOD_LABEL = { "1M": "1 month", "3M": "3 months", YTD: "Year to date", "1Y": "1 year", ALL: "All" };
+let perfPeriod = "YTD";
+const pct = r => r === null || r === undefined ? "—" : (r >= 0 ? "+" : "−") + Math.abs(r * 100).toFixed(1) + "%";
+const signedMoney = c => (c >= 0 ? "+" : "−") + money(Math.abs(c));
+const cls = c => c > 0 ? "pos" : c < 0 ? "neg" : "";
+
+function perfChart(series) {
+  if (!series || series.length < 2) return null;
+  const W = 300, H = 150, pad = 6, vals = series.flatMap(r => [r[1], r[2]]);
+  const min = Math.min(...vals), max = Math.max(...vals);
+  const x = i => (i / (series.length - 1)) * W, y = v => H - pad - ((v - min) / (max - min || 1)) * (H - 2 * pad);
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("preserveAspectRatio", "none"); svg.classList.add("chart");
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Value compared with money put in");
+  for (const [k, c] of [[2, "c"], [1, "v"]]) {
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", "M" + series.map((r, i) => `${x(i).toFixed(1)},${y(r[k]).toFixed(1)}`).join("L")); p.setAttribute("class", c);
+    svg.append(p);
+  }
+  return el("div", {}, svg, el("div", { className: "legend" }, el("span", {}, el("i"), "Value"), el("span", {}, el("i", { className: "c" }), "Money put in")));
+}
+
+function perfCard(p, title, onPeriod) {
+  const chips = el("div", { className: "chips" }, Object.keys(PERIOD_LABEL).map(k =>
+    el("button", { type: "button", className: k === perfPeriod ? "on" : "", textContent: k === "YTD" ? "YTD" : k === "ALL" ? "All" : k,
+      ariaLabel: PERIOD_LABEL[k], onclick: () => { perfPeriod = k; onPeriod(); } })));
+  if (!p) return el("div", { className: "card" }, el("h2", { textContent: title }), chips,
+    el("p", { className: "muted small", textContent: "Performance appears after the next nightly price run." }));
+  const ret = p.annualized ? " a year" : "";
+  return el("div", { className: "card" }, el("h2", { textContent: title }), chips,
+    el("p", { className: "sub", textContent: `${day(p.start)} – ${day(p.end)}${p.end_estimated ? " · latest values estimated" : ""}` }),
+    el("div", { className: "split" },
+      el("div", {}, "Value at start", el("b", { textContent: money(p.start_cents) })),
+      el("div", {}, "Value now", el("b", { textContent: money(p.end_cents) })),
+      el("div", {}, "You added", el("b", { className: cls(p.added_cents), textContent: signedMoney(p.added_cents) })),
+      el("div", {}, "Markets added", el("b", { className: cls(p.gain_cents), textContent: signedMoney(p.gain_cents) })),
+      el("div", {}, "Your return" + ret, el("b", { className: cls(p.personal_return), textContent: pct(p.personal_return) })),
+      el("div", {}, "Investments' return" + ret, el("b", { className: cls(p.twr), textContent: pct(p.twr) })),
+      el("div", {}, `${p.benchmark.name}, same dates` + ret, el("b", { className: cls(p.benchmark.return), textContent: pct(p.benchmark.return) }))),
+    perfChart(p.series),
+    el("p", { className: "sub", textContent: "Your return counts when you added money; the investments' return doesn't, so it compares fairly with the "
+      + p.benchmark.name + "." + (p.added_estimated_cents ? ` Includes ${money(p.added_estimated_cents)} of estimated contributions.` : "") }));
+}
+
 // ---------- dashboard ----------
 async function showDashboard() {
   try {
@@ -54,9 +99,18 @@ async function showDashboard() {
     pb.textContent = d.pending_contributions === 1 ? "1 estimated contribution to confirm ›" : `${d.pending_contributions} estimated contributions to confirm ›`;
     const goals = {};
     for (const a of d.accounts) goals[a.goal] = (goals[a.goal] || 0) + a.value_cents;
+    let perf = { all: null, goals: [] };
+    try { perf = await api("/api/performance?period=" + perfPeriod); } catch {}
+    const gp = Object.fromEntries(perf.goals.map(g => [g.goal, g]));
+    $("#dashPerf").replaceChildren(d.accounts.length ? perfCard(perf.all, "Performance", showDashboard) : "");
     $("#dashGoals").replaceChildren(...(d.accounts.length ? [el("div", { className: "card" }, el("h2", { textContent: "By goal" }),
-      el("table", { className: "t" }, el("tbody", {}, Object.entries(goals).sort((a, b) => goalRank(a[0]) - goalRank(b[0])).map(([g, c]) =>
-        el("tr", {}, el("td", { textContent: g }), el("td", { className: "n", textContent: money(c) }))))))] : []));
+      el("p", { className: "sub", textContent: PERIOD_LABEL[perfPeriod] + ": added · markets · your return" }),
+      el("table", { className: "t" }, el("tbody", {}, Object.entries(goals).sort((a, b) => goalRank(a[0]) - goalRank(b[0])).map(([g, c]) => {
+        const p = gp[g];
+        return el("tr", {}, el("td", {}, g, p ? el("div", { className: "sub", textContent:
+            `${signedMoney(p.added_cents)} · ${signedMoney(p.gain_cents)} · ${pct(p.personal_return)}${p.annualized ? "/yr" : ""}` }) : null),
+          el("td", { className: "n", textContent: money(c) }));
+      }))))] : []));
   } catch (e) { $("#dashAsOf").textContent = "Couldn't load balances (" + e.message + ")."; }
 }
 const asOfText = d => !d.as_of ? "No uploads yet." : (d.as_of.oldest === d.as_of.newest ? "As of " + day(d.as_of.newest)
@@ -112,6 +166,9 @@ async function showAccount(id) {
           (h.interest_rate ? ` · ${(h.interest_rate * 100).toFixed(2)}%` : "") + (h.maturity ? ` · matures ${day(h.maturity)}` : "") })),
       el("td", { className: "n", textContent: money(h.market_value_cents) })));
     const canEdit = me && me.canEdit;
+    let perf = null;
+    try { perf = (await api(`/api/performance?scope=account:${a.id}&period=${perfPeriod}`)).perf; } catch {}
+    const perfBox = perfCard(perf, "Performance", () => showAccount(id));
     box.replaceChildren(...[
       el("div", { className: "card" },
         el("div", { className: "sub", textContent: `${a.provider} · ${a.account_type} · ${a.owner} · ${a.tax_treatment}` }),
@@ -121,6 +178,7 @@ async function showAccount(id) {
         sparkline(d.daily.length > 1 ? d.daily : d.history),
         el("p", { className: "small", textContent: `Net contributions on record: ${money(d.external_contributions_cents)}` +
           (d.external_contributions_cents !== d.net_contributions_cents ? ` (plus ${money(d.net_contributions_cents - d.external_contributions_cents)} moved between your own accounts)` : "") })),
+      perfBox,
       vested.length ? el("div", { className: "card" }, el("h2", { textContent: "Holdings" }),
         el("p", { className: "sub", textContent: `Units and prices as uploaded on ${day(latest.as_of)}` }),
         el("table", { className: "t" }, el("tbody", {}, holdingRows(vested)))) : null,

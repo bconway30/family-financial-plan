@@ -1,0 +1,117 @@
+// Performance: contributions vs. market gain, personal (money-weighted) return, time-weighted return, benchmark.
+// Pure functions; the nightly job runs them and stores the results in perf_cache.
+import { FLOW_SIGN } from "./lists.js";
+
+export const PERIODS = ["1M", "3M", "YTD", "1Y", "ALL"];
+export const BENCHMARK = { symbol: "SPY", name: "S&P 500" };
+const D = s => new Date(s + "T12:00:00Z");
+const iso = d => d.toISOString().slice(0, 10);
+const days = (a, b) => (D(b) - D(a)) / 86400000;
+
+export function periodStart(period, end, first) {
+  const d = D(end);
+  if (period === "1M") d.setUTCMonth(d.getUTCMonth() - 1);
+  else if (period === "3M") d.setUTCMonth(d.getUTCMonth() - 3);
+  else if (period === "1Y") d.setUTCFullYear(d.getUTCFullYear() - 1);
+  else if (period === "YTD") return `${d.getUTCFullYear() - 1}-12-31`;
+  else return first;
+  return iso(d);
+}
+
+export const signed = f => (FLOW_SIGN[f.type] || 0) * f.amount_cents;
+
+/** Money-weighted annual rate: flows [{date, amount}] where money in is negative, money out (and the end value) positive. */
+export function xirr(cfs) {
+  if (cfs.length < 2 || !cfs.some(c => c.amount > 0) || !cfs.some(c => c.amount < 0)) return null;
+  const t0 = cfs[0].date;
+  const npv = r => cfs.reduce((s, c) => s + c.amount / Math.pow(1 + r, days(t0, c.date) / 365), 0);
+  let lo = -0.9999, hi = 10, flo = npv(lo), fhi = npv(hi);
+  if (!isFinite(flo) || !isFinite(fhi) || flo * fhi > 0) return null;
+  for (let i = 0; i < 200; i++) {
+    const mid = (lo + hi) / 2, fm = npv(mid);
+    if (Math.abs(fm) < 1e-7 || hi - lo < 1e-10) return mid;
+    if (fm * flo < 0) { hi = mid; fhi = fm; } else { lo = mid; flo = fm; }
+  }
+  return (lo + hi) / 2;
+}
+
+/** Combine accounts into one daily series. An account that starts later brings its first value in as money added. */
+export function combine(seriesList) {          // seriesList: [{values:[{date, value_cents, estimated}], flows:[{date, cents, estimated}]}]
+  const total = new Map(), flows = [];
+  const allDates = [...new Set(seriesList.flatMap(s => s.values.map(v => v.date)))].sort();
+  for (const s of seriesList) {
+    if (!s.values.length) continue;
+    const byDate = new Map(s.values.map(v => [v.date, v]));
+    let last = null;
+    for (const d of allDates) {
+      if (d < s.values[0].date) continue;
+      const v = byDate.get(d) || last;                 // carry the last value over gaps
+      if (!v) continue;
+      last = v;
+      const t = total.get(d) || { date: d, value_cents: 0, estimated: 0 };
+      t.value_cents += v.value_cents; t.estimated = t.estimated || v.estimated;
+      total.set(d, t);
+    }
+    if (allDates[0] < s.values[0].date) flows.push({ date: s.values[0].date, cents: s.values[0].value_cents, estimated: 0, opening: true });
+    flows.push(...s.flows);
+  }
+  return { values: [...total.values()].sort((a, b) => a.date.localeCompare(b.date)), flows };
+}
+
+/**
+ * values: [{date, value_cents, estimated}] ascending; flows: [{date, cents (signed), estimated}]; bench(date) -> adj price or null.
+ * Returns null when there is no value in the period.
+ */
+export function computePerf({ values, flows, period, bench }) {
+  if (!values.length) return null;
+  const end = values[values.length - 1].date;
+  const want = periodStart(period, end, values[0].date);
+  let si = 0;
+  for (let i = 0; i < values.length; i++) if (values[i].date <= want) si = i;
+  const s = values[si], e = values[values.length - 1];
+  const inP = flows.filter(f => f.date > s.date && f.date <= e.date).sort((a, b) => a.date.localeCompare(b.date));
+  const added = inP.reduce((t, f) => t + f.cents, 0);
+  const gain = e.value_cents - s.value_cents - added;
+
+  // Time-weighted: chain daily returns, money moving in or out counted at the end of its day.
+  let twr = 1, fi = 0, ok = true;
+  for (let i = si + 1; i < values.length; i++) {
+    let f = 0;
+    while (fi < inP.length && inP[fi].date <= values[i].date) f += inP[fi++].cents;
+    const prev = values[i - 1].value_cents;
+    if (prev > 0) twr *= (values[i].value_cents - f) / prev;
+    else if (values[i].value_cents - f !== 0) ok = false;
+  }
+  const span = days(s.date, e.date);
+  const annual = span >= 365;
+  // Personal (money-weighted) return: XIRR, annual, for a year or more; Modified Dietz for the period itself when shorter.
+  let mw = null;
+  if (span >= 365) mw = xirr([{ date: s.date, amount: -s.value_cents }, ...inP.map(f => ({ date: f.date, amount: -f.cents })), { date: e.date, amount: e.value_cents }]);
+  else if (span > 0) {
+    const base = s.value_cents + inP.reduce((t, f) => t + f.cents * (days(f.date, e.date) / span), 0);
+    mw = base > 0 ? gain / base : null;
+  }
+  const twrPeriod = ok && span > 0 ? twr - 1 : null;
+  const b0 = bench && bench(s.date), b1 = bench && bench(e.date);
+  const benchPeriod = b0 && b1 ? b1 / b0 - 1 : null;
+  const ann = r => (r === null ? null : annual ? Math.pow(1 + r, 365 / span) - 1 : r);
+
+  // Chart: value and money put in (start value + net additions), at most ~120 points.
+  const step = Math.max(1, Math.ceil((values.length - si) / 120));
+  const series = [];
+  let cum = s.value_cents, k = 0;
+  for (let i = si; i < values.length; i++) {
+    while (k < inP.length && inP[k].date <= values[i].date) cum += inP[k++].cents;
+    if ((i - si) % step === 0 || i === values.length - 1) series.push([values[i].date, values[i].value_cents, cum]);
+  }
+  return {
+    period, start: s.date, end: e.date, annualized: annual,
+    start_cents: s.value_cents, end_cents: e.value_cents, added_cents: added, gain_cents: gain,
+    added_estimated_cents: inP.filter(f => f.estimated).reduce((t, f) => t + f.cents, 0),
+    end_estimated: !!e.estimated,
+    personal_return: mw,
+    twr: ann(twrPeriod),
+    benchmark: { ...BENCHMARK, return: ann(benchPeriod) },
+    series,
+  };
+}
