@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import * as P from "../worker/pricing.js";
 
 const HISTORY_START = "2022-09-23";                 // a week before Oct 2022, so the first values have a price
-const UA = { "user-agent": "family-financial-plan/1.0 (private household app; daily closing prices)" };
+const UA = { "user-agent": "Mozilla/5.0 (compatible; family-financial-plan price check)" };
 
 // ---------- D1 ----------
 export function d1Http({ token, account, databaseId }) {
