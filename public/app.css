@@ -76,3 +76,4 @@ button.link.edit{color:var(--brand)}
 .flags{margin:.5rem 0 0;padding-left:1.1rem;color:#8a5a00;font-size:.88rem}
 @media (prefers-color-scheme:dark){.flags{color:#f6d27a}}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+input[type=checkbox]{min-height:auto;min-width:0;width:1.25rem;height:1.25rem;flex:0 0 auto;padding:0}
