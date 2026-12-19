@@ -1,39 +1,19 @@
-// One-off check of price sources from a server (run by .github/workflows/probe.yml). Prints only public price data.
-const KEY = process.env.TIINGO_API_KEY;
+// One-off check of price sources (round 2: NY 529 data source, Virginia 529 portfolio pages). Public data only.
 const UA = { "user-agent": "Mozilla/5.0 (compatible; family-financial-plan price check)" };
-async function get(url, headers = {}) {
-  try { const r = await fetch(url, { headers: { ...UA, ...headers } }); return { status: r.status, type: r.headers.get("content-type"), text: await r.text() }; }
-  catch (e) { return { status: "ERR " + e.message, text: "" }; }
-}
-console.log("== Tiingo (key present:", !!KEY, ")");
-for (const t of ["SWTSX","SCHD","SWVXX","SWPPX","SWISX","SWYJX","SWAGX","FXAIX","SPAXX","QCSTRX","TRRMX","VTSAX","VTIAX","VBTLX","VXF","AGG"]) {
-  const r = await get(`https://api.tiingo.com/tiingo/daily/${t}/prices?startDate=2026-12-10`, { authorization: "Token " + KEY });
-  let s = r.text.slice(0, 120);
-  try { const j = JSON.parse(r.text); if (Array.isArray(j) && j.length) { const l = j[j.length - 1]; s = `${j.length} rows, last ${l.date.slice(0,10)} close ${l.close} adjClose ${l.adjClose}`; } } catch {}
-  console.log(t.padEnd(7), r.status, s);
-}
-const hist = await get(`https://api.tiingo.com/tiingo/daily/FXAIX/prices?startDate=2022-09-30&endDate=2022-10-07`, { authorization: "Token " + KEY });
-console.log("FXAIX Oct 2022:", hist.status, hist.text.slice(0, 200));
+const get = async (u, h = {}) => { try { const r = await fetch(u, { headers: { ...UA, ...h } }); return { s: r.status, t: await r.text(), ct: r.headers.get("content-type") }; } catch (e) { return { s: "ERR " + e.message, t: "" }; } };
 
-console.log("\n== TSP");
-for (const u of ["https://www.tsp.gov/data/fund-price-history.json", "https://www.tsp.gov/data/fund-price-history.csv"]) {
-  const r = await get(u); console.log(u, r.status, r.type, r.text.length, "\n", r.text.slice(0, 400).replace(/\s+/g, " "));
-}
+const js = await get("https://www.nysaves.org/scripts/global/FundApiDataManager.js");
+console.log("NY js", js.s, js.t.length);
+for (const m of js.t.matchAll(/(https?:\/\/[^"'`\s]+|\/[a-zA-Z0-9_\-\/]*(?:api|Api|fund|Fund|perf|price)[a-zA-Z0-9_\-\/.?=&{}$]*)/g)) console.log("  url:", m[1]);
+const i = js.t.search(/fetch\(|ajax|XMLHttpRequest/);
+console.log("  around fetch:", js.t.slice(Math.max(0, i - 600), i + 900).replace(/\s+/g, " "));
 
-console.log("\n== Virginia Invest529");
-for (const u of ["https://www.invest529.com/investment-options/portfolios-performance/stock-market/", "https://www.invest529.com/investment-options/portfolios-performance/target-enrollment/"]) {
-  const r = await get(u); const i = r.text.indexOf("Historical Prices");
-  console.log(u, r.status, r.text.length, "HistoricalPrices@", i, "\n", i > 0 ? r.text.slice(i, i + 700).replace(/\s+/g, " ") : r.text.slice(0, 200).replace(/\s+/g, " "));
-  const links = [...new Set([...r.text.matchAll(/href="([^"]*(?:target|enrollment|20\d\d)[^"]*)"/gi)].map(m => m[1]))].slice(0, 25);
-  console.log("links:", links.join(" "));
-  const apis = [...new Set([...r.text.matchAll(/["'](\/[^"']*(?:api|price|nav)[^"']*)["']/gi)].map(m => m[1]))].slice(0, 20);
-  console.log("api-ish:", apis.join(" "));
-}
+const page = await get("https://www.nysaves.org/price-and-performance/1003045/");
+for (const m of page.t.matchAll(/x-data="([^"]{0,300})"/g)) console.log("NY x-data:", m[1]);
+for (const m of page.t.matchAll(/(fundId|FundId|fund_id|apiBase|ApiBase)[^;]{0,200}/g)) console.log("NY cfg:", m[0].replace(/\s+/g, " "));
 
-console.log("\n== NY 529");
-for (const u of ["https://www.nysaves.org/price-and-performance/1003022/", "https://www.nysaves.org/home/funds/1003045.html"]) {
-  const r = await get(u); const i = r.text.indexOf("Unit Price");
-  console.log(u, r.status, r.text.length, "\n", i > 0 ? r.text.slice(i, i + 400).replace(/\s+/g, " ") : "");
-  const apis = [...new Set([...r.text.matchAll(/["']((?:https?:)?\/\/[^"']*(?:api|price|fund|perf)[^"']*|\/[^"']*(?:api|price|perf)[^"']*\.(?:json|js)[^"']*)["']/gi)].map(m => m[1]))].slice(0, 25);
-  console.log("api-ish:", apis.join(" "));
-}
+const te = await get("https://www.invest529.com/investment-options/portfolios-performance/target-enrollment/");
+const hrefs = [...new Set([...te.t.matchAll(/href="([^"#]+)"/g)].map(m => m[1]).filter(h => /portfolio|enrollment|20[3-4]\d/i.test(h)))];
+console.log("VA target links:", hrefs.join(" "));
+for (const m of te.t.matchAll(/<option[^>]*value="([^"]*)"[^>]*>([^<]*)</g)) console.log("VA option:", m[1], m[2].trim());
+const k = te.t.search(/20(34|37)/); console.log("VA around 2034/2037:", te.t.slice(Math.max(0, k - 300), k + 500).replace(/\s+/g, " "));
