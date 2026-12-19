@@ -1,0 +1,41 @@
+# Nightly prices and daily values (scripts/nightly.mjs), for production and the preview.
+# Runs after mutual fund prices are published (Tiingo: after midnight Eastern), with a morning retry.
+# Schedules use UTC: 06:30 UTC = 1:30 AM EST / 2:30 AM EDT; 12:00 UTC = 7 AM EST / 8 AM EDT.
+# Run by hand: Actions > Nightly prices > Run workflow (optionally a start date to rebuild history).
+name: Nightly prices
+on:
+  schedule:
+    - cron: "30 6 * * *"
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which site
+        type: choice
+        options: [both, production, preview]
+        default: both
+      from:
+        description: Rebuild from this date (YYYY-MM-DD); empty = normal nightly run
+        required: false
+concurrency: nightly-prices
+permissions:
+  contents: read
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TIINGO_API_KEY: ${{ secrets.TIINGO_API_KEY }}
+      FROM: ${{ inputs.from }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Production
+        if: inputs.target != 'preview'
+        run: node --no-warnings scripts/nightly.mjs --env production ${FROM:+--from "$FROM"}
+      - name: Preview
+        if: always() && inputs.target != 'production'
+        run: node --no-warnings scripts/nightly.mjs --env preview ${FROM:+--from "$FROM"}

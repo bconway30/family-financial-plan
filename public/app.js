@@ -56,8 +56,8 @@ async function showDashboard() {
         el("tr", {}, el("td", { textContent: g }), el("td", { className: "n", textContent: money(c) }))))))] : []));
   } catch (e) { $("#dashAsOf").textContent = "Couldn't load balances (" + e.message + ")."; }
 }
-const asOfText = d => !d.as_of ? "No uploads yet." : d.as_of.oldest === d.as_of.newest ? "As of " + day(d.as_of.newest)
-  : `Uploads from ${day(d.as_of.oldest)} to ${day(d.as_of.newest)}`;
+const asOfText = d => !d.as_of ? "No uploads yet." : (d.as_of.oldest === d.as_of.newest ? "As of " + day(d.as_of.newest)
+  : `As of ${day(d.as_of.oldest)} – ${day(d.as_of.newest)}`) + (d.accounts.some(a => a.estimated) ? " · includes estimates since your last uploads" : "");
 
 // ---------- accounts ----------
 async function showAccounts() {
@@ -75,7 +75,7 @@ async function showAccounts() {
       list.map(a => el("a", { className: "rowlink", href: "#account/" + a.id },
         el("div", { className: "main" }, el("div", { className: "name", textContent: a.label }),
           el("div", { className: "sub", textContent: `${a.provider} · ${a.account_type}` + (a.as_of ? ` · ${day(a.as_of)}` : " · no upload yet") })),
-        el("div", { className: "amt", textContent: a.as_of ? money(a.value_cents) : "—" }))))));
+        el("div", { className: "amt" }, a.as_of ? money(a.value_cents) : "—", a.estimated ? el("div", { className: "sub", textContent: "est." }) : null))))));
   } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: "Couldn't load accounts (" + e.message + ")." })); }
 }
 
@@ -100,6 +100,9 @@ async function showAccount(id) {
     $("#title").textContent = a.label;
     const vested = d.holdings.filter(h => h.vested), unvested = d.holdings.filter(h => !h.vested);
     const latest = d.history[d.history.length - 1];
+    const lastDaily = d.daily[d.daily.length - 1];
+    const current = lastDaily && latest && lastDaily.date >= latest.as_of ? { cents: lastDaily.value_cents, date: lastDaily.date, est: !!lastDaily.estimated }
+      : latest ? { cents: latest.value_cents, date: latest.as_of, est: false } : null;
     const holdingRows = list => list.map(h => el("tr", {},
       el("td", {}, h.name, h.ticker ? el("span", { className: "tag", textContent: h.ticker }) : null,
         el("div", { className: "sub", textContent: `${qty(h.units)} × ${usd2.format(h.unit_value)}` +
@@ -109,12 +112,14 @@ async function showAccount(id) {
     box.replaceChildren(...[
       el("div", { className: "card" },
         el("div", { className: "sub", textContent: `${a.provider} · ${a.account_type} · ${a.owner} · ${a.tax_treatment}` }),
-        el("p", { className: "big", textContent: latest ? money(latest.value_cents) : "—" }),
-        el("p", { className: "muted small", textContent: latest ? "As of " + day(latest.as_of) : "No upload yet" }),
-        sparkline(d.history),
+        el("p", { className: "big", textContent: current ? money(current.cents) : "—" }),
+        el("p", { className: "muted small", textContent: !current ? "No upload yet" : `As of ${day(current.date)}` +
+          (current.est ? ` · estimated from daily prices since your ${day(latest.as_of)} upload` : "") }),
+        sparkline(d.daily.length > 1 ? d.daily : d.history),
         el("p", { className: "small", textContent: `Net contributions on record: ${money(d.external_contributions_cents)}` +
           (d.external_contributions_cents !== d.net_contributions_cents ? ` (plus ${money(d.net_contributions_cents - d.external_contributions_cents)} moved between your own accounts)` : "") })),
       vested.length ? el("div", { className: "card" }, el("h2", { textContent: "Holdings" }),
+        el("p", { className: "sub", textContent: `Units and prices as uploaded on ${day(latest.as_of)}` }),
         el("table", { className: "t" }, el("tbody", {}, holdingRows(vested)))) : null,
       unvested.length ? el("div", { className: "card" }, el("h2", { textContent: "Unvested (not in totals)" }),
         el("table", { className: "t" }, el("tbody", {}, holdingRows(unvested)))) : null,
@@ -194,6 +199,35 @@ async function saveImport() {
 // ---------- more ----------
 function showMore() {
   if (me && me.role === "admin") loadUsers();
+  loadPricing();
+}
+
+const when = iso => iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
+async function loadPricing() {
+  const box = $("#pricingBody");
+  try {
+    const d = await api("/api/pricing"), r = d.runs[0];
+    const status = !r ? el("p", { className: "muted small", textContent: "The price job hasn't run yet. It runs nightly after mutual fund prices are published (about 1:30 AM ET)." })
+      : el("p", { className: "small" }, el("b", { textContent: { ok: "Last run OK", partial: "Last run finished with problems", failed: "Last run failed", running: "Running now" }[r.status] }),
+          ` · ${when(r.finished_at || r.started_at)} · ${r.summary.symbols ?? 0} price sources, ${r.summary.values ?? 0} daily values`);
+    const problems = r && r.summary.problems && r.summary.problems.length
+      ? el("ul", { className: "plain small" }, r.summary.problems.slice(0, 8).map(p => el("li", { className: "err", textContent: p }))) : null;
+    const rows = d.securities.map(s => el("tr", {},
+      el("td", {}, s.name, el("div", { className: "sub", textContent: s.feed_symbol
+          ? `${s.feed_symbol}${s.feed_note ? " · " + s.feed_note : ""}${s.last_date ? ` · ${usd2.format(s.last_price)} on ${day(s.last_date)}` : " · no price yet"}`
+          : s.proxy_ticker ? `No own price · follows ${s.proxy_ticker} (est.)` : "No price source · stays at uploaded value" })),
+      me && me.canEdit ? el("td", { className: "n" }, el("button", { className: "link edit", type: "button", textContent: "Edit", onclick: () => editFeed(s) })) : null));
+    box.replaceChildren(...[status, problems, el("table", { className: "t" }, el("tbody", {}, rows))].filter(Boolean));
+  } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: "Couldn't load prices (" + e.message + ")." })); }
+}
+async function editFeed(s) {
+  const feed = prompt(`Price source for "${s.name}".\nExamples: FXAIX · TSP:C Fund · NY529:1003045 · VA529:2036\nLeave empty for none.`, s.feed_symbol || "");
+  if (feed === null) return;
+  const proxy = prompt("Proxy ticker to follow when there's no price source (e.g. TRRMX). Leave empty for none.", s.proxy_ticker || "");
+  if (proxy === null) return;
+  try { await api("/api/securities/" + s.id, { method: "PUT", body: JSON.stringify({ feed_symbol: feed.trim(), proxy_ticker: proxy.trim() }) });
+    loadPricing(); alert("Saved. Values update after the next nightly price run."); }
+  catch (e) { alert("Couldn't save (" + e.message + ")."); }
 }
 
 async function loadUsers() {

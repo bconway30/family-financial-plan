@@ -58,6 +58,11 @@ jobs:
           npx -y wrangler@4 deploy --env preview | tee /tmp/deploy.log
           url=$(grep -o 'https://family-financial-plan-preview[^ ]*workers\.dev' /tmp/deploy.log | head -1)
           printf '\n### Preview\n\n%s (branch %s)\n' "$url" "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+      - name: Prices and daily values (preview)
+        if: github.ref != 'refs/heads/main'
+        env:
+          TIINGO_API_KEY: ${{ secrets.TIINGO_API_KEY }}
+        run: node --no-warnings scripts/nightly.mjs --env preview
       - name: Cloudflare Access (preview)
         if: github.ref != 'refs/heads/main'
         env:
