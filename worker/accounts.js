@@ -1,6 +1,7 @@
 // Read-side queries for the Accounts screens. An account's value is its latest daily value (from the nightly price
 // job) when that is on or after its latest upload; otherwise the upload itself.
 import { FLOW_SIGN, INTERNAL_FLOWS } from "./lists.js";
+import { computeMix, summarize, targetFor } from "./mix.js";
 
 const LATEST = "(SELECT id FROM snapshots WHERE account_id = a.id ORDER BY as_of DESC LIMIT 1)";
 
@@ -81,7 +82,8 @@ export async function pricing(env) {
            (SELECT MAX(date) FROM prices p WHERE p.symbol = s.feed_symbol) AS last_date,
            (SELECT close FROM prices p WHERE p.symbol = s.feed_symbol ORDER BY date DESC LIMIT 1) AS last_price,
            (SELECT COUNT(*) FROM holdings h WHERE h.security_id = s.id) AS rows,
-           s.price_source,
+           s.price_source, s.stocks_pct, s.bonds_pct, s.cash_pct, s.region_us, s.region_europe, s.region_dev_apac, s.region_em_asia,
+           s.region_other, s.china_pct, s.employer_stock, s.profile_source, s.profile_as_of,
            (SELECT h.interest_rate FROM holdings h JOIN snapshots sn ON sn.id = h.snapshot_id WHERE h.security_id = s.id
             ORDER BY sn.as_of DESC LIMIT 1) AS interest_rate
     FROM securities s ORDER BY s.feed_symbol IS NULL DESC, s.name`).all()).results;
@@ -111,4 +113,49 @@ export async function performance(env, period, scope) {
   const all = rows.find(r => r.scope === "all");
   return { period, all: parse(all), goals: rows.filter(r => r.scope.startsWith("goal:")).map(r => {
     const p = parse(r); delete p.series; return { goal: r.scope.slice(5), ...p }; }) };
+}
+
+// Mix, regions and concentration for 'all' (every goal except Cash reserve) or 'goal:<name>'.
+export async function mixView(env, scope) {
+  const goal = scope && scope.startsWith("goal:") ? scope.slice(5) : null;
+  const { accounts } = await listAccounts(env);
+  const inScope = accounts.filter(a => a.as_of && (goal ? a.goal === goal : a.goal !== "Cash reserve"));
+  const ids = new Set(inScope.map(a => a.id));
+  const holdings = (await env.DB.prepare(`
+    SELECT sn.account_id, a.goal, a.account_type, h.security_id, h.market_value_cents, s.name, s.ticker, s.price_source, s.employer_stock,
+           s.stocks_pct, s.bonds_pct, s.cash_pct, s.region_us, s.region_europe, s.region_dev_apac, s.region_em_asia, s.region_other,
+           s.china_pct, s.profile_source
+    FROM accounts a JOIN snapshots sn ON sn.id = (SELECT id FROM snapshots WHERE account_id = a.id ORDER BY as_of DESC LIMIT 1)
+    JOIN holdings h ON h.snapshot_id = sn.id AND h.vested = 1 JOIN securities s ON s.id = h.security_id`).all()).results
+    .filter(h => ids.has(h.account_id));
+  const values = new Map(inScope.map(a => [a.id, a.value_cents]));
+  const t = goal ? await env.DB.prepare("SELECT * FROM targets WHERE goal = ?").bind(goal).first() : null;
+  const year = new Date().getUTCFullYear();
+  return { scope: scope || "all", goal, ...summarize(computeMix(holdings, values), targetFor(t, year)) };
+}
+
+const PROFILE_FIELDS = ["stocks_pct", "bonds_pct", "cash_pct", "region_us", "region_europe", "region_dev_apac", "region_em_asia", "region_other", "china_pct"];
+export function checkProfile(b) {
+  const p = {};
+  for (const f of PROFILE_FIELDS) {
+    const v = b[f] === "" || b[f] === null || b[f] === undefined ? null : Number(b[f]);
+    if (v !== null && !(v >= 0 && v <= 100)) return { error: `${f.replace(/_/g, " ")} must be between 0 and 100.` };
+    p[f] = v;
+  }
+  const mix = (p.stocks_pct || 0) + (p.bonds_pct || 0) + (p.cash_pct || 0);
+  if (p.stocks_pct !== null && Math.abs(mix - 100) > 1) return { error: `Stocks + bonds + cash add up to ${mix.toFixed(1)}%, not 100%.` };
+  const regs = ["region_us", "region_europe", "region_dev_apac", "region_em_asia", "region_other"];
+  if (regs.some(r => p[r] !== null)) {
+    const sum = regs.reduce((t, r) => t + (p[r] || 0), 0);
+    if (Math.abs(sum - 100) > 1) return { error: `Regions add up to ${sum.toFixed(1)}%, not 100% (of the fund's stocks).` };
+    if ((p.china_pct || 0) > (p.region_em_asia || 0) + 0.01) return { error: "China can't be more than emerging Asia." };
+  }
+  p.employer_stock = b.employer_stock ? 1 : 0;
+  return { p };
+}
+export async function setProfile(env, id, p) {
+  const r = await env.DB.prepare(`UPDATE securities SET ${PROFILE_FIELDS.map(f => f + " = ?").join(", ")}, employer_stock = ?,
+      profile_source = 'Entered by hand', profile_as_of = ? WHERE id = ?`)
+    .bind(...PROFILE_FIELDS.map(f => p[f]), p.employer_stock, new Date().toISOString().slice(0, 10), id).run();
+  return (r.meta && r.meta.changes) || 0;
 }

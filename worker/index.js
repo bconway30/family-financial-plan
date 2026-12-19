@@ -5,6 +5,8 @@
 //              DELETE /api/snapshots/<id>      admin or editor (undo one account's upload for one date)
 //              GET /api/pricing                any signed-in user (price job runs, price source per security)
 //              PUT /api/securities/<id>        admin or editor (set price feed / proxy by hand)
+//              GET /api/mix?scope=all|goal:<g>  any signed-in user (mix vs target, regions, concentration)
+//              PUT /api/securities/<id>/profile admin or editor (a fund's stocks/bonds/cash and regions)
 //              GET /api/performance?period=&scope=  any signed-in user (stored by the nightly job)
 //              GET /api/contributions          any signed-in user (estimates to confirm, recent, payday schedules)
 //              POST /api/contributions         admin or editor (add a contribution; confirmed)
@@ -121,6 +123,18 @@ async function api(req, env, url, user) {
   }
 
   if (path === "/api/pricing" && method === "GET") return json(await Q.pricing(env));
+  if (path === "/api/mix" && method === "GET") {
+    const scope = url.searchParams.get("scope") || "all";
+    if (!/^(all|goal:[\w ()\-]{1,40})$/.test(scope)) return json({ error: "bad_scope" }, 400);
+    return json(await Q.mixView(env, scope));
+  }
+  m = path.match(/^\/api\/securities\/(\d{1,9})\/profile$/);
+  if (m && method === "PUT") {
+    if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
+    const c = Q.checkProfile((await readJson(req)) || {});
+    if (c.error) return json({ error: "invalid", message: c.error }, 400);
+    return (await Q.setProfile(env, Number(m[1]), c.p)) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  }
   if (path === "/api/performance" && method === "GET") {
     const scope = url.searchParams.get("scope");
     if (scope && !/^(all|goal:[\w ()\-]{1,40}|account:\d{1,9})$/.test(scope)) return json({ error: "bad_scope" }, 400);

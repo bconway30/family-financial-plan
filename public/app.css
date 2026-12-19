@@ -68,3 +68,11 @@ button.link.edit{color:var(--brand)}
 .legend{display:flex;gap:1rem;font-size:.78rem;color:var(--muted)}
 .legend i{display:inline-block;width:14px;height:0;border-top:2px solid var(--accent);vertical-align:middle;margin-right:.3rem}
 .legend i.c{border-top:2px dashed var(--muted)}
+.bars{display:grid;gap:.55rem;margin:.4rem 0}
+.bar .lbl{display:flex;justify-content:space-between;font-size:.85rem;margin-bottom:.15rem}
+.bar .track{position:relative;height:10px;background:var(--bg);border-radius:6px;overflow:visible}
+.bar .fill{height:100%;background:var(--accent);border-radius:6px}
+.bar .mark{position:absolute;top:-3px;width:2px;height:16px;background:var(--ink)}
+.flags{margin:.5rem 0 0;padding-left:1.1rem;color:#8a5a00;font-size:.88rem}
+@media (prefers-color-scheme:dark){.flags{color:#f6d27a}}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
