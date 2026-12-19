@@ -3,7 +3,7 @@ import { readFile } from "./sheet-read.js";
 
 const $ = s => document.querySelector(s);
 const TABS = { dashboard: "Dashboard", accounts: "Accounts", goals: "Goals", more: "More" };
-const TAB_OF = { account: "accounts", upload: "accounts" };
+const TAB_OF = { account: "accounts", upload: "accounts", contributions: "accounts" };
 let me = null, pendingImport = null;
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -37,9 +37,9 @@ function route() {
   document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-" + name; });
   const tab = TAB_OF[name] || name;
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.view === tab));
-  $("#title").textContent = name === "upload" ? "Upload" : TABS[tab];
+  $("#title").textContent = { upload: "Upload", contributions: "Contributions" }[name] || TABS[tab];
   window.scrollTo(0, 0);
-  ({ dashboard: showDashboard, accounts: showAccounts, account: () => showAccount(arg), upload: showUpload,
+  ({ dashboard: showDashboard, accounts: showAccounts, account: () => showAccount(arg), upload: showUpload, contributions: showContributions,
      more: showMore }[name] || (() => {}))();
 }
 
@@ -49,6 +49,9 @@ async function showDashboard() {
     const d = await api("/api/accounts");
     $("#dashTotal").textContent = d.accounts.length ? money(d.total_cents) : "—";
     $("#dashAsOf").textContent = asOfText(d);
+    const pb = $("#dashPending");
+    pb.hidden = !d.pending_contributions;
+    pb.textContent = d.pending_contributions === 1 ? "1 estimated contribution to confirm ›" : `${d.pending_contributions} estimated contributions to confirm ›`;
     const goals = {};
     for (const a of d.accounts) goals[a.goal] = (goals[a.goal] || 0) + a.value_cents;
     $("#dashGoals").replaceChildren(...(d.accounts.length ? [el("div", { className: "card" }, el("h2", { textContent: "By goal" }),
@@ -139,6 +142,80 @@ async function showAccount(id) {
   } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: "Couldn't load this account (" + e.message + ")." })); }
 }
 
+// ---------- contributions ----------
+const dollars = c => (c / 100).toFixed(2);
+async function showContributions() {
+  const box = $("#contribBody"), edit = me && me.canEdit;
+  let d;
+  try { d = await api("/api/contributions"); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: "Couldn't load (" + e.message + ")." })); return; }
+  const msg = el("p", { className: "msg", role: "status" });
+  const act = async (fn, ok) => { try { await fn(); showContributions(); } catch (e) { msg.textContent = e.message; } };
+  const opt = (v, t) => el("option", { value: v, textContent: t ?? v });
+  const acctSel = () => el("select", {}, opt("", "Account…"), d.accounts.map(a => opt(a.id, a.label)));
+
+  // To confirm
+  const pending = el("div", { className: "card" }, el("h2", { textContent: d.pending.length ? `To confirm (${d.pending.length})` : "To confirm" }),
+    d.pending.length ? el("p", { className: "sub", textContent: "Estimated from your payday schedules. Confirm, fix the amount, or dismiss if it didn't happen." })
+      : el("p", { className: "muted small", textContent: "Nothing to confirm." }),
+    edit && d.pending.length > 1 ? el("button", { type: "button", className: "ghost", textContent: `Confirm all ${d.pending.length} as shown`,
+      onclick: () => confirm(`Confirm all ${d.pending.length} estimates at the amounts shown?`) && act(async () => {
+        for (const row of box.querySelectorAll(".pend")) await api("/api/contributions/" + row.dataset.id, { method: "PUT", body: JSON.stringify({ amount: row.querySelector("input").value }) });
+      }) }) : null,
+    d.pending.map(f => {
+      const amt = el("input", { type: "text", inputMode: "decimal", value: dollars(f.amount_cents), ariaLabel: "Amount", disabled: !edit });
+      const rowEl = el("div", { className: "pend" },
+        el("div", { className: "main" }, el("div", { className: "name", textContent: f.label }), el("div", { className: "sub", textContent: `${day(f.date)} · ${f.type}` })),
+        amt, edit ? el("button", { type: "button", textContent: "Confirm", onclick: () => act(() => api("/api/contributions/" + f.id, { method: "PUT", body: JSON.stringify({ amount: amt.value }) })) }) : null,
+        edit ? el("button", { type: "button", className: "link", textContent: "Dismiss", onclick: () => confirm("Dismiss this estimate? It won't come back.") && act(() => api("/api/contributions/" + f.id, { method: "DELETE" })) }) : null);
+      rowEl.dataset.id = f.id;
+      return rowEl;
+    }), msg);
+
+  // Add one-time
+  let add = null;
+  if (edit) {
+    const a = acctSel(), dt = el("input", { type: "date", value: d.today, max: d.today }), ty = el("select", {}, d.flowTypes.map(t => opt(t))),
+      am = el("input", { type: "text", inputMode: "decimal", placeholder: "0.00" }), no = el("input", { type: "text", placeholder: "optional", maxLength: 200 });
+    ty.value = "One-time deposit";
+    add = el("div", { className: "card" }, el("h2", { textContent: "Add a contribution" }),
+      el("div", { className: "stack" }, el("label", {}, "Account", a), el("label", {}, "Date", dt), el("label", {}, "Type", ty), el("label", {}, "Amount ($)", am), el("label", {}, "Notes", no),
+        el("button", { type: "button", textContent: "Add", onclick: () => act(() => api("/api/contributions", { method: "POST",
+          body: JSON.stringify({ account_id: a.value, date: dt.value, type: ty.value, amount: am.value, notes: no.value }) })) })));
+  }
+
+  // Payday schedules
+  const sched = el("div", { className: "card" }, el("h2", { textContent: "Payday schedules" }),
+    el("p", { className: "sub", textContent: "Each payday after an account's latest upload becomes an estimate to confirm here." }),
+    d.schedules.length ? el("table", { className: "t" }, el("tbody", {}, d.schedules.map(s => el("tr", {},
+      el("td", {}, s.label, el("div", { className: "sub", textContent: `${s.frequency} from ${day(s.first_date)} · ${s.flow_type === "Recurring deposit" ? "deposit" : "you"} ${money(s.employee_cents)}` +
+        (s.employer_cents ? ` + employer ${money(s.employer_cents)}` : "") + (s.notes ? ` · ${s.notes}` : "") })),
+      edit ? el("td", { className: "n" }, el("button", { className: "link", type: "button", textContent: "Remove",
+        onclick: () => confirm(`Remove the schedule for ${s.label}? Estimates already listed stay until you confirm or dismiss them.`) && act(() => api("/api/schedules/" + s.id, { method: "DELETE" })) })) : null))))
+      : el("p", { className: "muted small", textContent: "No schedules yet." }));
+  if (edit) {
+    const a = acctSel(), fq = el("select", {}, d.frequencies.map(f => opt(f))), fd = el("input", { type: "date", max: d.today }),
+      ty = el("select", {}, opt("Employee payroll", "Paycheck contribution"), opt("Recurring deposit", "Recurring deposit (e.g. monthly 529)")),
+      ee = el("input", { type: "text", inputMode: "decimal", placeholder: "0.00" }), er = el("input", { type: "text", inputMode: "decimal", placeholder: "0.00" }),
+      no = el("input", { type: "text", placeholder: "optional", maxLength: 200 });
+    sched.append(el("details", {}, el("summary", { className: "small", textContent: "Add a schedule" }),
+      el("div", { className: "stack" }, el("label", {}, "Account", a), el("label", {}, "Type", ty), el("label", {}, "How often", fq),
+        el("label", {}, "A recent payday (or the first one)", fd), el("label", {}, "Your amount each time ($)", ee),
+        el("label", {}, "Employer amount each time ($)", er), el("label", {}, "Notes", no),
+        el("button", { type: "button", textContent: "Save schedule", onclick: () => act(() => api("/api/schedules", { method: "POST",
+          body: JSON.stringify({ account_id: a.value, frequency: fq.value, first_date: fd.value, flow_type: ty.value, employee: ee.value || 0, employer: er.value || 0, notes: no.value }) })) }))));
+  }
+
+  // Recent confirmed
+  const recent = el("div", { className: "card" }, el("h2", { textContent: "Recently confirmed" }),
+    d.recent.length ? el("table", { className: "t" }, el("tbody", {}, d.recent.map(f => el("tr", {},
+      el("td", {}, f.label, el("div", { className: "sub", textContent: `${day(f.date)} · ${f.type}` + (f.notes ? " · " + f.notes : "") })),
+      el("td", { className: "n", textContent: (/^(Transfer out|Withdrawal|Fee)/.test(f.type) ? "−" : "") + money(f.amount_cents) }),
+      edit ? el("td", { className: "n" }, el("button", { className: "link", type: "button", textContent: "Delete",
+        onclick: () => confirm("Delete this contribution?") && act(() => api("/api/contributions/" + f.id, { method: "DELETE" })) })) : null))))
+      : el("p", { className: "muted small", textContent: "None yet." }));
+  box.replaceChildren(...[pending, add, sched, recent].filter(Boolean));
+}
+
 // ---------- upload ----------
 function showUpload() {
   if (!(me && me.canEdit)) { $("#uploadMsg").textContent = "Your role can view but not upload."; $("#fileInput").disabled = true; return; }
@@ -215,7 +292,10 @@ async function loadPricing() {
     const rows = d.securities.map(s => el("tr", {},
       el("td", {}, s.name, el("div", { className: "sub", textContent: s.feed_symbol
           ? `${s.feed_symbol}${s.feed_note ? " · " + s.feed_note : ""}${s.last_date ? ` · ${usd2.format(s.last_price)} on ${day(s.last_date)}` : " · no price yet"}`
-          : s.proxy_ticker ? `No own price · follows ${s.proxy_ticker} (est.)` : "No price source · stays at uploaded value" })),
+          : s.price_source === "cash" ? (s.interest_rate ? `Cash · grows at ${(s.interest_rate * 100).toFixed(2)}% interest`
+            : "Cash · stays at uploaded balance (add an interest rate on the Holdings sheet to grow it)")
+          : s.proxy_ticker ? `No own price · follows ${s.proxy_ticker} (est.)`
+          : s.interest_rate ? `No market price · grows at ${(s.interest_rate * 100).toFixed(2)}% (est.)` : "No price source · stays at uploaded value" })),
       me && me.canEdit ? el("td", { className: "n" }, el("button", { className: "link edit", type: "button", textContent: "Edit", onclick: () => editFeed(s) })) : null));
     box.replaceChildren(...[status, problems, el("table", { className: "t" }, el("tbody", {}, rows))].filter(Boolean));
   } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: "Couldn't load prices (" + e.message + ")." })); }

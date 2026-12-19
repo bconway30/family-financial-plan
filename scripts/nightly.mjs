@@ -4,6 +4,7 @@
 // Needs env: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, TIINGO_API_KEY. Sends only ticker symbols / fund ids out.
 import { readFileSync } from "node:fs";
 import * as P from "../worker/pricing.js";
+import { generateEstimates } from "../worker/schedules.js";
 
 const HISTORY_START = "2022-09-23";                 // a week before Oct 2022, so the first values have a price
 const UA = { "user-agent": "Mozilla/5.0 (compatible; family-financial-plan price check)" };
@@ -63,6 +64,9 @@ export async function run({ q, sources, today, from, log = console.log }) {
   const summary = { symbols: 0, prices: 0, values: 0, problems: [] };
   const problem = msg => { log("! " + msg); summary.problems.push(msg); };
   try {
+    // 0. Paydays due since each account's latest upload become estimated contributions.
+    summary.estimates = await generateEstimates(q, today);
+
     // 1. Feeds for securities that have none yet.
     const secs = await q(`SELECT s.id, s.name, s.ticker, s.feed_symbol, s.proxy_ticker,
         (SELECT a.provider FROM holdings h JOIN snapshots sn ON sn.id = h.snapshot_id JOIN accounts a ON a.id = sn.account_id
@@ -113,8 +117,11 @@ export async function run({ q, sources, today, from, log = console.log }) {
       // Without --from: the last 14 days, or further back to any upload that has no values yet (new account, backfill, edits).
       const gap = (await q(`SELECT MIN(s.as_of) AS d FROM snapshots s WHERE NOT EXISTS
         (SELECT 1 FROM daily_values dv WHERE dv.account_id = s.account_id AND dv.date >= s.as_of)`))[0].d;
+      // ...and from the last value of any account whose values stop early (e.g. cleared after an edited contribution).
+      const behind = (await q(`SELECT MIN(mx) AS d FROM (SELECT (SELECT MAX(date) FROM daily_values dv WHERE dv.account_id = s.account_id) AS mx
+        FROM snapshots s GROUP BY s.account_id) WHERE mx IS NOT NULL`))[0].d;
       const recent = P.addDays(today, -14);
-      const valueFrom = from ? (from > first ? from : first) : (gap && gap < recent ? gap : recent);
+      const valueFrom = from ? (from > first ? from : first) : [recent, gap, behind].filter(Boolean).sort()[0];
       const series = new Map();
       for (const sym of symbols)
         series.set(sym, await q("SELECT date, close, adj FROM prices WHERE symbol = ? AND date >= ? ORDER BY date", [sym, P.addDays(first, -10)]));
@@ -122,7 +129,7 @@ export async function run({ q, sources, today, from, log = console.log }) {
       const holdings = await q(`SELECT sn.account_id, sn.as_of, h.units, h.unit_value, h.market_value_cents, h.vested, h.interest_rate,
           s.feed_symbol, s.proxy_ticker AS proxy
         FROM holdings h JOIN snapshots sn ON sn.id = h.snapshot_id JOIN securities s ON s.id = h.security_id ORDER BY sn.account_id, sn.as_of`);
-      const flows = await q("SELECT account_id, date, type, amount_cents FROM cash_flows WHERE status = 'confirmed'");
+      const flows = await q("SELECT account_id, date, type, amount_cents FROM cash_flows");   // confirmed and estimated
       const byAcct = new Map();
       for (const h of holdings) {
         if (!byAcct.has(h.account_id)) byAcct.set(h.account_id, new Map());

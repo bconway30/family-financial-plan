@@ -28,8 +28,9 @@
       <h2>Total balance</h2>
       <p class="big" id="dashTotal">—</p>
       <p class="muted small" id="dashAsOf"></p>
-      <p class="muted small">From the latest upload of each account. Daily prices arrive in Phase 3; contributions vs. gains, mix and risk in Phase 5.</p>
+      <p class="muted small">Updated nightly from closing prices; values after an account's latest upload are estimates. Contributions vs. gains, returns, mix and risk arrive in Phase 5.</p>
     </div>
+    <a id="dashPending" class="banner" href="#contributions" hidden></a>
     <div id="dashGoals"></div>
   </section>
 
@@ -40,6 +41,7 @@
       <p class="muted small" id="accAsOf"></p>
       <div class="row">
         <a class="btn" href="#upload" id="uploadBtn" hidden>Upload a file</a>
+        <a class="btn ghost" href="#contributions">Contributions</a>
         <a class="btn ghost" href="/templates/upload-template.xlsx" download="Family Financial Plan - upload template.xlsx">Get the template</a>
       </div>
     </div>
@@ -49,6 +51,11 @@
   <section id="view-account" class="view" hidden>
     <a href="#accounts" class="back">‹ Accounts</a>
     <div id="acctBody"></div>
+  </section>
+
+  <section id="view-contributions" class="view" hidden>
+    <a href="#accounts" class="back">‹ Accounts</a>
+    <div id="contribBody"><p class="muted">Loading…</p></div>
   </section>
 
   <section id="view-upload" class="view" hidden>

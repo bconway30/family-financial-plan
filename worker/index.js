@@ -5,6 +5,10 @@
 //              DELETE /api/snapshots/<id>      admin or editor (undo one account's upload for one date)
 //              GET /api/pricing                any signed-in user (price job runs, price source per security)
 //              PUT /api/securities/<id>        admin or editor (set price feed / proxy by hand)
+//              GET /api/contributions          any signed-in user (estimates to confirm, recent, payday schedules)
+//              POST /api/contributions         admin or editor (add a contribution; confirmed)
+//              PUT/DELETE /api/contributions/<id>  admin or editor (confirm / change amount / dismiss or delete)
+//              POST /api/schedules, PUT/DELETE /api/schedules/<id>  admin or editor (payday schedules)
 //              POST /api/sample                admin, never on production (replace all data with made-up sample data)
 //              GET/POST /api/users             admin (list / add or change a person: editor or viewer)
 //              PUT/DELETE /api/users/<email>   admin (change role / remove)
@@ -15,6 +19,7 @@ import * as I from "./importer.js";
 import * as Q from "./accounts.js";
 import { samplePayload } from "./sample.js";
 import { validFeed } from "./pricing.js";
+import * as S from "./schedules.js";
 
 const SECURITY_HEADERS = {
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
@@ -115,6 +120,64 @@ async function api(req, env, url, user) {
   }
 
   if (path === "/api/pricing" && method === "GET") return json(await Q.pricing(env));
+
+  if (path === "/api/contributions" && method === "GET") return json(await S.contributionsView(env));
+  if ((path === "/api/contributions" || path.startsWith("/api/contributions/") || path === "/api/schedules" || path.startsWith("/api/schedules/"))
+      && method !== "GET" && !U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
+  if (path === "/api/contributions" && method === "POST") {
+    const c = S.checkFlow((await readJson(req)) || {});
+    if (c.error) return json({ error: "invalid", message: c.error }, 400);
+    const f = c.f;
+    if (!(await env.DB.prepare("SELECT 1 FROM accounts WHERE id = ?").bind(f.account_id).first())) return json({ error: "invalid", message: "Unknown account." }, 400);
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO cash_flows (account_id, date, type, amount_cents, status, notes) VALUES (?, ?, ?, ?, 'confirmed', ?)
+        ON CONFLICT(account_id, date, type, amount_cents) DO UPDATE SET status = 'confirmed', notes = excluded.notes`)
+        .bind(f.account_id, f.date, f.type, f.amount_cents, f.notes),
+      S.staleFrom(env, f.account_id, f.date)]);
+    return json({ ok: true });
+  }
+  m = path.match(/^\/api\/contributions\/(\d{1,9})$/);
+  if (m && (method === "PUT" || method === "DELETE")) {
+    const id = Number(m[1]);
+    const f = await env.DB.prepare("SELECT id, account_id, date, type, amount_cents FROM cash_flows WHERE id = ?").bind(id).first();
+    if (!f) return json({ error: "not_found" }, 404);
+    if (method === "DELETE") {
+      await env.DB.batch([env.DB.prepare("DELETE FROM cash_flows WHERE id = ?").bind(id), S.staleFrom(env, f.account_id, f.date)]);
+      return json({ ok: true });
+    }
+    const body = (await readJson(req)) || {};
+    const amt = body.amount === undefined ? f.amount_cents : Math.round(Number(String(body.amount).replace(/[$,\s]/g, "")) * 100);
+    if (!(amt > 0) || amt >= 1e10) return json({ error: "invalid", message: "Enter an amount above zero." }, 400);
+    const dup = amt !== f.amount_cents && await env.DB.prepare("SELECT id FROM cash_flows WHERE account_id = ? AND date = ? AND type = ? AND amount_cents = ? AND id <> ?")
+      .bind(f.account_id, f.date, f.type, amt, id).first();
+    if (dup) await env.DB.prepare("DELETE FROM cash_flows WHERE id = ?").bind(dup.id).run();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE cash_flows SET amount_cents = ?, status = 'confirmed' WHERE id = ?").bind(amt, id),
+      S.staleFrom(env, f.account_id, f.date)]);
+    return json({ ok: true });
+  }
+  if (path === "/api/schedules" && method === "POST") {
+    const c = S.checkSchedule((await readJson(req)) || {});
+    if (c.error) return json({ error: "invalid", message: c.error }, 400);
+    const s = c.s;
+    if (!(await env.DB.prepare("SELECT 1 FROM accounts WHERE id = ?").bind(s.account_id).first())) return json({ error: "invalid", message: "Unknown account." }, 400);
+    await env.DB.prepare(`INSERT INTO payday_schedules (account_id, frequency, first_date, employee_cents, employer_cents, flow_type, notes, active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(s.account_id, s.frequency, s.first_date, s.employee_cents, s.employer_cents, s.flow_type, s.notes, s.active).run();
+    return json({ ok: true });
+  }
+  m = path.match(/^\/api\/schedules\/(\d{1,9})$/);
+  if (m && method === "DELETE") {
+    const r = await env.DB.prepare("DELETE FROM payday_schedules WHERE id = ?").bind(Number(m[1])).run();
+    return r.meta && r.meta.changes ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  }
+  if (m && method === "PUT") {
+    const c = S.checkSchedule((await readJson(req)) || {});
+    if (c.error) return json({ error: "invalid", message: c.error }, 400);
+    const s = c.s;
+    const r = await env.DB.prepare(`UPDATE payday_schedules SET account_id = ?, frequency = ?, first_date = ?, employee_cents = ?, employer_cents = ?,
+      flow_type = ?, notes = ?, active = ? WHERE id = ?`).bind(s.account_id, s.frequency, s.first_date, s.employee_cents, s.employer_cents, s.flow_type, s.notes, s.active, Number(m[1])).run();
+    return r.meta && r.meta.changes ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  }
   m = path.match(/^\/api\/securities\/(\d{1,9})$/);
   if (m && method === "PUT") {
     if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);

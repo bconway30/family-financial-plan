@@ -46,3 +46,11 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums;whi
 ul.plain{margin:.3rem 0;padding-left:1.1rem}
 input[type=file]{width:100%;margin-top:.6rem}
 button.link.edit{color:var(--brand)}
+.banner{display:block;background:#fff4d6;color:#4a3a00;border:1px solid #f0d58a;border-radius:.9rem;padding:.8rem 1rem;margin-bottom:1rem;font-weight:600;text-decoration:none}
+@media (prefers-color-scheme:dark){.banner{background:#3a3110;color:#f6e3a3;border-color:#5c4d1c}}
+.stack{display:grid;gap:.5rem}
+.stack label{display:grid;gap:.2rem;font-size:.85rem;color:var(--muted)}
+.stack input,.stack select{width:100%;min-width:0}
+.pend{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.6rem 0;border-bottom:1px solid var(--line)}
+.pend .main{flex:1 1 12rem;min-width:0}
+.pend input{width:7rem;flex:0 0 auto;min-width:0}
