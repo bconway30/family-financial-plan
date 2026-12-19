@@ -5,7 +5,7 @@
 // Preview ("family-financial-plan-preview", database ffp-db-preview) is deployed from any other branch by
 // .github/workflows/setup.yml, which also creates both databases and applies migrations/.
 // Worker secrets (set in the Cloudflare dashboard, never in Git): ACCESS_TEAM_DOMAIN, ACCESS_AUD, ADMIN_EMAIL.
-// PRODUCTION_DB_ID / PREVIEW_DB_ID are filled in by the setup workflow; the production id is committed once known.
+// Database ids are not secrets. If a database is ever recreated, the setup workflow prints the new ids in its summary.
 {
   "name": "family-financial-plan",
   "compatibility_date": "2026-11-28",
@@ -13,7 +13,7 @@
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "workers_dev": true,
   "preview_urls": false,
-  "d1_databases": [{ "binding": "DB", "database_name": "ffp-db", "database_id": "PRODUCTION_DB_ID", "migrations_dir": "migrations" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "ffp-db", "database_id": "2d4bd834-b62e-4639-ada8-eae9a357ae9c", "migrations_dir": "migrations" }],
   "vars": { "ENV_NAME": "production" },
   "observability": { "enabled": true },
   "env": {
@@ -21,7 +21,7 @@
       "name": "family-financial-plan-preview",
       "workers_dev": true,
       "preview_urls": false,
-      "d1_databases": [{ "binding": "DB", "database_name": "ffp-db-preview", "database_id": "PREVIEW_DB_ID", "migrations_dir": "migrations" }],
+      "d1_databases": [{ "binding": "DB", "database_name": "ffp-db-preview", "database_id": "883c136c-cc9b-4dbf-92d7-60227cf4162d", "migrations_dir": "migrations" }],
       "vars": { "ENV_NAME": "preview" }
     }
   }

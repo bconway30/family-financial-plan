@@ -37,7 +37,7 @@ jobs:
           node -e "
             const fs=require('fs'); const ids={}; for (const d of JSON.parse(fs.readFileSync('/tmp/d1.json','utf8'))) ids[d.name]=d.uuid;
             let s=fs.readFileSync('wrangler.jsonc','utf8');
-            s=s.replace('PRODUCTION_DB_ID', ids['ffp-db']).replace('PREVIEW_DB_ID', ids['ffp-db-preview']);
+            s=s.replaceAll('"PRODUCTION_DB_ID"', JSON.stringify(ids['ffp-db'])).replaceAll('"PREVIEW_DB_ID"', JSON.stringify(ids['ffp-db-preview']));
             fs.writeFileSync('wrangler.jsonc', s);
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '### D1 databases\n\n- ffp-db: ' + ids['ffp-db'] + '\n- ffp-db-preview: ' + ids['ffp-db-preview'] + '\n');"
       - name: Apply migrations
