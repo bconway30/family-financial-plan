@@ -144,7 +144,11 @@ export async function commit(env, v, { source = "upload", by }) {
   const snapKeys = v.snapshots.map(s => ({ account: s.account, as_of: s.as_of }));
   const secs = [...new Map(v.holdings.map(h => [h.key, { key: h.key, name: h.name, ticker: h.ticker, price_source: h.price_source }])).values()];
   const x = (j, f) => `json_extract(${j}.value, '$.${f}')`;
+  const touched = [...snapKeys, ...v.flows.map(f => ({ account: f.account, as_of: f.date }))];
   const stmts = [
+    // Daily values from these dates on are stale; the next price run recomputes them.
+    env.DB.prepare(`DELETE FROM daily_values WHERE EXISTS (SELECT 1 FROM json_each(?) j JOIN accounts a ON a.label = ${x("j", "account")}
+      WHERE a.id = daily_values.account_id AND daily_values.date >= ${x("j", "as_of")})`).bind(J(touched)),
     env.DB.prepare(`INSERT INTO accounts (label, owner, provider, account_type, tax_treatment, goal, contributes, notes)
       SELECT ${["label", "owner", "provider", "account_type", "tax_treatment", "goal", "contributes", "notes"].map(f => x("j", f)).join(", ")}
       FROM json_each(?) j WHERE true

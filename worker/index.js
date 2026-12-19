@@ -3,6 +3,8 @@
 //              GET /api/accounts[/<id>]        any signed-in user
 //              POST /api/import[?dry=1]        admin or editor (preview with dry=1, then commit)
 //              DELETE /api/snapshots/<id>      admin or editor (undo one account's upload for one date)
+//              GET /api/pricing                any signed-in user (price job runs, price source per security)
+//              PUT /api/securities/<id>        admin or editor (set price feed / proxy by hand)
 //              POST /api/sample                admin, never on production (replace all data with made-up sample data)
 //              GET/POST /api/users             admin (list / add or change a person: editor or viewer)
 //              PUT/DELETE /api/users/<email>   admin (change role / remove)
@@ -12,6 +14,7 @@ import * as U from "./users.js";
 import * as I from "./importer.js";
 import * as Q from "./accounts.js";
 import { samplePayload } from "./sample.js";
+import { validFeed } from "./pricing.js";
 
 const SECURITY_HEADERS = {
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
@@ -109,6 +112,16 @@ async function api(req, env, url, user) {
   if (m && method === "DELETE") {
     if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
     return (await Q.deleteSnapshot(env, Number(m[1]))) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  }
+
+  if (path === "/api/pricing" && method === "GET") return json(await Q.pricing(env));
+  m = path.match(/^\/api\/securities\/(\d{1,9})$/);
+  if (m && method === "PUT") {
+    if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
+    const body = await readJson(req);
+    const feed = String((body && body.feed_symbol) || "").trim(), proxy = String((body && body.proxy_ticker) || "").trim().toUpperCase();
+    if (!validFeed(feed) || (proxy && !/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(proxy))) return json({ error: "invalid_feed" }, 400);
+    return (await Q.setFeed(env, Number(m[1]), feed, proxy)) ? json({ ok: true }) : json({ error: "not_found" }, 404);
   }
 
   if (path === "/api/sample" && method === "POST") {
