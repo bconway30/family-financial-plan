@@ -1,0 +1,11 @@
+{
+  "name": "family-financial-plan",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "test": "node --no-warnings --test 'tests/*.test.js'",
+    "dev": "npx wrangler@4 dev --local",
+    "migrate:local": "npx wrangler@4 d1 migrations apply ffp-db --local"
+  }
+}

@@ -1,0 +1,52 @@
+# Databases, migrations and the preview site.
+# - Runs the tests, then creates the D1 databases if missing (ffp-db, ffp-db-preview) and fills their ids into
+#   wrangler.jsonc for this run (ids are also printed in the run summary).
+# - Applies migrations/ to the preview database on every run, and to production only on main.
+# - On any branch other than main, deploys the preview worker (family-financial-plan-preview).
+# Production code is deployed by Cloudflare's Git build when main changes.
+# Needs repo secrets CLOUDFLARE_API_TOKEN (Workers Scripts Edit, D1 Edit, Account Settings Read) and CLOUDFLARE_ACCOUNT_ID.
+name: Setup (databases + preview)
+on:
+  push:
+    paths: [worker/**, public/**, migrations/**, tests/**, wrangler.jsonc, package.json, .github/workflows/setup.yml]
+  workflow_dispatch:
+concurrency: setup
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests
+        run: npm test
+      - name: Create databases if missing and fill in their ids
+        run: |
+          W="npx -y wrangler@4"
+          for db in ffp-db ffp-db-preview; do
+            $W d1 list --json | node -e "const l=JSON.parse(require('fs').readFileSync(0,'utf8')); process.exit(l.some(d=>d.name==='$db')?0:1)" || $W d1 create "$db"
+          done
+          $W d1 list --json > /tmp/d1.json
+          node -e "
+            const fs=require('fs'); const ids={}; for (const d of JSON.parse(fs.readFileSync('/tmp/d1.json','utf8'))) ids[d.name]=d.uuid;
+            let s=fs.readFileSync('wrangler.jsonc','utf8');
+            s=s.replace('PRODUCTION_DB_ID', ids['ffp-db']).replace('PREVIEW_DB_ID', ids['ffp-db-preview']);
+            fs.writeFileSync('wrangler.jsonc', s);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '### D1 databases\n\n- ffp-db: ' + ids['ffp-db'] + '\n- ffp-db-preview: ' + ids['ffp-db-preview'] + '\n');"
+      - name: Apply migrations
+        run: |
+          npx -y wrangler@4 d1 migrations apply ffp-db-preview --remote --env preview
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then npx -y wrangler@4 d1 migrations apply ffp-db --remote --env=""; fi
+      - name: Deploy preview worker
+        if: github.ref != 'refs/heads/main'
+        run: |
+          npx -y wrangler@4 deploy --env preview | tee /tmp/deploy.log
+          url=$(grep -o 'https://family-financial-plan-preview[^ ]*workers\.dev' /tmp/deploy.log | head -1)
+          printf '\n### Preview\n\n%s (branch %s)\n' "$url" "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
