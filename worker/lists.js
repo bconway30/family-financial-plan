@@ -6,13 +6,13 @@ export const LISTS = {
   tax_treatment: ["Taxable", "Tax-deferred", "Roth", "529 (tax-free for education)", "Cash (interest taxable)"],
   goal: ["Retirement", "College - BC", "College - CC", "College - TC", "General investing", "Cash reserve"],
   contributes: ["Yes - every payday", "Yes - monthly", "Occasionally", "No"],
-  flow_type: ["Employee payroll", "Employer match/contribution", "One-time deposit", "Rollover in (from outside)",
+  flow_type: ["Employee payroll", "Employer match/contribution", "Recurring deposit", "One-time deposit", "Rollover in (from outside)",
     "Transfer in (from another account here)", "Transfer out (to another account here)", "Withdrawal", "Fee"],
 };
 export const CASH_TYPES = ["Certificate of deposit", "High-yield savings"];
 // Direction of each cash-flow type: +1 money in, -1 money out. Transfers between our own accounts are "internal".
 export const FLOW_SIGN = {
-  "Employee payroll": 1, "Employer match/contribution": 1, "One-time deposit": 1, "Rollover in (from outside)": 1,
+  "Employee payroll": 1, "Employer match/contribution": 1, "Recurring deposit": 1, "One-time deposit": 1, "Rollover in (from outside)": 1,
   "Transfer in (from another account here)": 1, "Transfer out (to another account here)": -1, "Withdrawal": -1, "Fee": -1,
 };
 export const INTERNAL_FLOWS = ["Transfer in (from another account here)", "Transfer out (to another account here)"];

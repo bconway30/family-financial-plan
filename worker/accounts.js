@@ -25,7 +25,8 @@ export async function listAccounts(env) {
   }
   const total = results.reduce((t, a) => t + a.value_cents, 0);
   const dates = results.map(a => a.as_of).filter(Boolean).sort();
-  return { accounts: results, total_cents: total, unvested_cents: results.reduce((t, a) => t + a.unvested_cents, 0),
+  const pending = (await env.DB.prepare("SELECT COUNT(*) AS n FROM cash_flows WHERE status = 'estimated'").first()).n;
+  return { accounts: results, total_cents: total, pending_contributions: pending, unvested_cents: results.reduce((t, a) => t + a.unvested_cents, 0),
     as_of: dates.length ? { oldest: dates[0], newest: dates[dates.length - 1] } : null };
 }
 
@@ -48,7 +49,7 @@ export async function accountDetail(env, id) {
   const flows = (await env.DB.prepare(
     "SELECT id, date, type, amount_cents, status, notes FROM cash_flows WHERE account_id = ? ORDER BY date DESC, id DESC").bind(id).all()).results;
   let net = 0, external = 0;
-  for (const f of flows) {
+  for (const f of flows.filter(f => f.status === "confirmed")) {
     const signed = (FLOW_SIGN[f.type] || 0) * f.amount_cents;
     net += signed;
     if (!INTERNAL_FLOWS.includes(f.type)) external += signed;
@@ -79,7 +80,10 @@ export async function pricing(env) {
     SELECT s.id, s.name, s.ticker, s.feed_symbol, s.feed_note, s.proxy_ticker,
            (SELECT MAX(date) FROM prices p WHERE p.symbol = s.feed_symbol) AS last_date,
            (SELECT close FROM prices p WHERE p.symbol = s.feed_symbol ORDER BY date DESC LIMIT 1) AS last_price,
-           (SELECT COUNT(*) FROM holdings h WHERE h.security_id = s.id) AS rows
+           (SELECT COUNT(*) FROM holdings h WHERE h.security_id = s.id) AS rows,
+           s.price_source,
+           (SELECT h.interest_rate FROM holdings h JOIN snapshots sn ON sn.id = h.snapshot_id WHERE h.security_id = s.id
+            ORDER BY sn.as_of DESC LIMIT 1) AS interest_rate
     FROM securities s ORDER BY s.feed_symbol IS NULL DESC, s.name`).all()).results;
   return { runs, securities };
 }
