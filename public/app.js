@@ -1,30 +1,199 @@
-// App shell: tab switching, who's signed in, and (for the admin) the People list.
-"use strict";
+// App shell: hash routes (#dashboard #accounts #account/<id> #upload #goals #more), data from /api.
+import { readFile } from "./sheet-read.js";
+
 const $ = s => document.querySelector(s);
-const TITLES = { dashboard: "Dashboard", accounts: "Accounts", goals: "Goals", more: "More" };
-let me = null;
+const TABS = { dashboard: "Dashboard", accounts: "Accounts", goals: "Goals", more: "More" };
+const TAB_OF = { account: "accounts", upload: "accounts" };
+let me = null, pendingImport = null;
+
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const usd2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const money = c => usd.format((c || 0) / 100);
+const qty = n => (+n).toLocaleString("en-US", { maximumFractionDigits: 3 });
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const GOAL_ORDER = ["Retirement", "College - BC", "College - CC", "College - TC", "General investing", "Cash reserve"];
+const goalRank = g => { const i = GOAL_ORDER.indexOf(g); return i < 0 ? 99 : i; };
+const day = s => s ? new Date(s + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, { credentials: "same-origin", ...opts,
-    headers: { ...(opts.body ? { "content-type": "application/json" } : {}), ...(opts.headers || {}) } });
+  const write = opts.method && opts.method !== "GET";
+  const r = await fetch(path, { credentials: "same-origin", ...opts, body: write ? (opts.body || "{}") : undefined,
+    headers: { ...(write ? { "content-type": "application/json" } : {}), ...(opts.headers || {}) } });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || "HTTP " + r.status);
-  return data;
-}
-
-function show(view) {
-  if (!TITLES[view]) view = "dashboard";
-  document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-" + view; });
-  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.view === view));
-  $("#title").textContent = TITLES[view];
-  if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
-  if (view === "more" && me && me.role === "admin") loadUsers();
+  if (!r.ok && !opts.raw) throw new Error(data.message || data.error || "HTTP " + r.status);
+  return opts.raw ? { status: r.status, data } : data;
 }
 
 function el(tag, props = {}, ...kids) {
   const n = Object.assign(document.createElement(tag), props);
-  kids.forEach(k => n.append(k));
+  kids.flat().forEach(k => k !== null && k !== undefined && n.append(k));
   return n;
+}
+
+// ---------- routing ----------
+function route() {
+  const [view, arg] = (location.hash.slice(1) || "dashboard").split("/");
+  const name = TABS[view] || TAB_OF[view] ? view : "dashboard";
+  document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-" + name; });
+  const tab = TAB_OF[name] || name;
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.view === tab));
+  $("#title").textContent = name === "upload" ? "Upload" : TABS[tab];
+  window.scrollTo(0, 0);
+  ({ dashboard: showDashboard, accounts: showAccounts, account: () => showAccount(arg), upload: showUpload,
+     more: showMore }[name] || (() => {}))();
+}
+
+// ---------- dashboard ----------
+async function showDashboard() {
+  try {
+    const d = await api("/api/accounts");
+    $("#dashTotal").textContent = d.accounts.length ? money(d.total_cents) : "—";
+    $("#dashAsOf").textContent = asOfText(d);
+    const goals = {};
+    for (const a of d.accounts) goals[a.goal] = (goals[a.goal] || 0) + a.value_cents;
+    $("#dashGoals").replaceChildren(...(d.accounts.length ? [el("div", { className: "card" }, el("h2", { textContent: "By goal" }),
+      el("table", { className: "t" }, el("tbody", {}, Object.entries(goals).sort((a, b) => goalRank(a[0]) - goalRank(b[0])).map(([g, c]) =>
+        el("tr", {}, el("td", { textContent: g }), el("td", { className: "n", textContent: money(c) }))))))] : []));
+  } catch (e) { $("#dashAsOf").textContent = "Couldn't load balances (" + e.message + ")."; }
+}
+const asOfText = d => !d.as_of ? "No uploads yet." : d.as_of.oldest === d.as_of.newest ? "As of " + day(d.as_of.newest)
+  : `Uploads from ${day(d.as_of.oldest)} to ${day(d.as_of.newest)}`;
+
+// ---------- accounts ----------
+async function showAccounts() {
+  $("#uploadBtn").hidden = !(me && me.canEdit);
+  const box = $("#accGroups");
+  try {
+    const d = await api("/api/accounts");
+    $("#accTotal").textContent = d.accounts.length ? money(d.total_cents) : "—";
+    $("#accAsOf").textContent = asOfText(d) + (d.unvested_cents ? ` · ${money(d.unvested_cents)} unvested not included` : "");
+    if (!d.accounts.length) { box.replaceChildren(el("p", { className: "muted", textContent: "No accounts yet. Download the template, fill it in, and upload it." })); return; }
+    const groups = new Map();
+    for (const a of d.accounts) { if (!groups.has(a.goal)) groups.set(a.goal, []); groups.get(a.goal).push(a); }
+    box.replaceChildren(...[...groups].sort((x, y) => goalRank(x[0]) - goalRank(y[0])).map(([goal, list]) => el("div", { className: "group" },
+      el("h3", {}, el("span", { textContent: goal }), el("span", { textContent: money(list.reduce((t, a) => t + a.value_cents, 0)) })),
+      list.map(a => el("a", { className: "rowlink", href: "#account/" + a.id },
+        el("div", { className: "main" }, el("div", { className: "name", textContent: a.label }),
+          el("div", { className: "sub", textContent: `${a.provider} · ${a.account_type}` + (a.as_of ? ` · ${day(a.as_of)}` : " · no upload yet") })),
+        el("div", { className: "amt", textContent: a.as_of ? money(a.value_cents) : "—" }))))));
+  } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: "Couldn't load accounts (" + e.message + ")." })); }
+}
+
+function sparkline(history) {
+  const v = history.map(h => h.value_cents);
+  if (v.length < 2) return null;
+  const min = Math.min(...v), max = Math.max(...v), W = 300, H = 70, pad = 4;
+  const pts = v.map((y, i) => `${(i / (v.length - 1)) * W},${H - pad - ((y - min) / (max - min || 1)) * (H - 2 * pad)}`);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("preserveAspectRatio", "none"); svg.classList.add("spark");
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Value at each upload");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path"); p.setAttribute("d", "M" + pts.join("L"));
+  svg.append(p);
+  return svg;
+}
+
+async function showAccount(id) {
+  const box = $("#acctBody");
+  box.replaceChildren(el("p", { className: "muted", textContent: "Loading…" }));
+  try {
+    const d = await api("/api/accounts/" + encodeURIComponent(id)), a = d.account;
+    $("#title").textContent = a.label;
+    const vested = d.holdings.filter(h => h.vested), unvested = d.holdings.filter(h => !h.vested);
+    const latest = d.history[d.history.length - 1];
+    const holdingRows = list => list.map(h => el("tr", {},
+      el("td", {}, h.name, h.ticker ? el("span", { className: "tag", textContent: h.ticker }) : null,
+        el("div", { className: "sub", textContent: `${qty(h.units)} × ${usd2.format(h.unit_value)}` +
+          (h.interest_rate ? ` · ${(h.interest_rate * 100).toFixed(2)}%` : "") + (h.maturity ? ` · matures ${day(h.maturity)}` : "") })),
+      el("td", { className: "n", textContent: money(h.market_value_cents) })));
+    const canEdit = me && me.canEdit;
+    box.replaceChildren(...[
+      el("div", { className: "card" },
+        el("div", { className: "sub", textContent: `${a.provider} · ${a.account_type} · ${a.owner} · ${a.tax_treatment}` }),
+        el("p", { className: "big", textContent: latest ? money(latest.value_cents) : "—" }),
+        el("p", { className: "muted small", textContent: latest ? "As of " + day(latest.as_of) : "No upload yet" }),
+        sparkline(d.history),
+        el("p", { className: "small", textContent: `Net contributions on record: ${money(d.external_contributions_cents)}` +
+          (d.external_contributions_cents !== d.net_contributions_cents ? ` (plus ${money(d.net_contributions_cents - d.external_contributions_cents)} moved between your own accounts)` : "") })),
+      vested.length ? el("div", { className: "card" }, el("h2", { textContent: "Holdings" }),
+        el("table", { className: "t" }, el("tbody", {}, holdingRows(vested)))) : null,
+      unvested.length ? el("div", { className: "card" }, el("h2", { textContent: "Unvested (not in totals)" }),
+        el("table", { className: "t" }, el("tbody", {}, holdingRows(unvested)))) : null,
+      d.flows.length ? el("div", { className: "card" }, el("h2", { textContent: `Contributions (${d.flow_count})` }),
+        el("table", { className: "t" }, el("tbody", {}, d.flows.slice(0, 25).map(f => el("tr", {},
+          el("td", {}, f.type, el("div", { className: "sub", textContent: day(f.date) + (f.notes ? " · " + f.notes : "") })),
+          el("td", { className: "n", textContent: (/^(Transfer out|Withdrawal|Fee)/.test(f.type) ? "−" : "") + money(f.amount_cents) })))))) : null,
+      el("div", { className: "card" }, el("h2", { textContent: `Uploads (${d.history.length})` }),
+        el("table", { className: "t" }, el("tbody", {}, [...d.history].reverse().map(h => el("tr", {},
+          el("td", {}, day(h.as_of), el("div", { className: "sub", textContent: plural(h.rows, "row") + (h.source === "sample" ? " · sample" : "") })),
+          el("td", { className: "n", textContent: money(h.value_cents) }),
+          canEdit ? el("td", { className: "n" }, el("button", { className: "link", type: "button", textContent: "Delete",
+            onclick: async () => {
+              if (!confirm(`Delete the ${day(h.as_of)} upload for ${a.label}? Its holdings for that date are removed.`)) return;
+              try { await api("/api/snapshots/" + h.id, { method: "DELETE" }); showAccount(id); } catch (e) { alert("Couldn't delete (" + e.message + ")."); }
+            } })) : null)))))].filter(Boolean));
+  } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: "Couldn't load this account (" + e.message + ")." })); }
+}
+
+// ---------- upload ----------
+function showUpload() {
+  if (!(me && me.canEdit)) { $("#uploadMsg").textContent = "Your role can view but not upload."; $("#fileInput").disabled = true; return; }
+  $("#fileInput").disabled = false;
+}
+
+function issueList(title, items, cls) {
+  if (!items || !items.length) return null;
+  return el("div", { className: "card" }, el("h2", { className: cls || "", textContent: title }),
+    el("ul", { className: "plain" }, items.map(i => el("li", { textContent: (i.row ? `${i.sheet} row ${i.row}: ` : i.sheet !== "File" ? `${i.sheet}: ` : "") + i.msg }))));
+}
+
+async function onFile() {
+  const file = $("#fileInput").files[0], msg = $("#uploadMsg"), out = $("#uploadPreview");
+  out.replaceChildren(); pendingImport = null;
+  if (!file) return;
+  msg.textContent = "Reading " + file.name + "…";
+  let payload;
+  try { payload = await readFile(file); } catch (e) { msg.textContent = ""; out.replaceChildren(issueList("Couldn't read the file", [{ sheet: "File", msg: e.message }], "err")); return; }
+  msg.textContent = "Checking…";
+  const { status, data } = await api("/api/import?dry=1", { method: "POST", body: JSON.stringify(payload), raw: true });
+  msg.textContent = "";
+  if (status === 422) { out.replaceChildren(...[issueList("Fix these and upload again", data.errors, "err"), issueList("Also noticed", data.warnings)].filter(Boolean)); return; }
+  if (status !== 200) { out.replaceChildren(issueList("Upload failed", [{ sheet: "File", msg: data.message || data.error || "HTTP " + status }], "err")); return; }
+  pendingImport = payload;
+  const s = data.summary;
+  const replaced = s.snapshots.filter(x => x.replaces).length;
+  out.replaceChildren(...[
+    el("div", { className: "card" }, el("h2", { textContent: "Ready to save" }),
+      el("ul", { className: "plain" },
+        el("li", { textContent: `${s.accounts.new.length} new account(s)` + (s.accounts.updated ? `, ${s.accounts.updated} updated` : "") }),
+        el("li", { textContent: `${s.snapshots.length} account snapshot(s) from ${s.holdingRows} holding rows` + (replaced ? ` — ${replaced} replace earlier uploads for the same date` : "") }),
+        el("li", { textContent: `${s.contributions.new} new contribution row(s), ${money(s.contributions.total_cents)}` + (s.contributions.alreadyStored ? ` (${s.contributions.alreadyStored} already saved, skipped)` : "") })),
+      el("div", { className: "row" },
+        el("button", { type: "button", textContent: "Save", onclick: saveImport }),
+        el("button", { type: "button", className: "ghost", textContent: "Cancel", onclick: () => { $("#fileInput").value = ""; out.replaceChildren(); pendingImport = null; } }))),
+    s.snapshots.length ? el("div", { className: "card" }, el("h2", { textContent: "Snapshots" }),
+      el("table", { className: "t" }, el("tbody", {}, s.snapshots.slice(0, 60).map(x => el("tr", {},
+        el("td", {}, x.account, el("div", { className: "sub", textContent: day(x.as_of) + " · " + plural(x.rows, "row") + (x.replaces ? " · replaces" : "") +
+          (x.unvested_cents ? ` · ${money(x.unvested_cents)} unvested` : "") })),
+        el("td", { className: "n", textContent: money(x.value_cents) }))))),
+      s.snapshots.length > 60 ? el("p", { className: "sub", textContent: `…and ${s.snapshots.length - 60} more` }) : null) : null,
+    issueList("Check these", data.warnings)].filter(Boolean));
+}
+
+async function saveImport() {
+  if (!pendingImport) return;
+  const out = $("#uploadPreview");
+  out.querySelectorAll("button").forEach(b => { b.disabled = true; });
+  const { status, data } = await api("/api/import", { method: "POST", body: JSON.stringify(pendingImport), raw: true });
+  pendingImport = null; $("#fileInput").value = "";
+  if (status !== 200) { out.replaceChildren(issueList("Not saved", data.errors || [{ sheet: "File", msg: data.message || data.error }], "err")); return; }
+  out.replaceChildren(el("div", { className: "card" }, el("h2", { textContent: "Saved" }),
+    el("p", { textContent: `${data.summary.snapshots.length} snapshot(s) and ${data.summary.contributions.new} contribution row(s) saved.` }),
+    el("a", { className: "btn", href: "#accounts", textContent: "See accounts" })));
+}
+
+// ---------- more ----------
+function showMore() {
+  if (me && me.role === "admin") loadUsers();
 }
 
 async function loadUsers() {
@@ -55,7 +224,9 @@ async function loadUsers() {
 }
 
 async function init() {
-  document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => show(b.dataset.view)));
+  document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => { location.hash = b.dataset.view; }));
+  window.addEventListener("hashchange", route);
+  $("#fileInput").addEventListener("change", onFile);
   $("#addUser").addEventListener("submit", async ev => {
     ev.preventDefault();
     const email = $("#newEmail").value.trim(), role = $("#newRole").value;
@@ -63,13 +234,21 @@ async function init() {
       $("#newEmail").value = ""; $("#usersMsg").textContent = "Added " + email + " as " + role + "."; loadUsers(); }
     catch (e) { $("#usersMsg").textContent = "Couldn't add (" + e.message + ")."; }
   });
+  $("#sampleBtn").addEventListener("click", async () => {
+    if (!confirm("Replace ALL data on this preview site with made-up sample data?")) return;
+    $("#sampleMsg").textContent = "Loading…";
+    try { const r = await api("/api/sample", { method: "POST" });
+      $("#sampleMsg").textContent = `Loaded ${r.accounts} accounts, ${r.snapshots} snapshots, ${r.contributions} contributions.`; }
+    catch (e) { $("#sampleMsg").textContent = "Couldn't load (" + e.message + ")."; }
+  });
   try {
     me = await api("/api/me");
     $("#meEmail").textContent = me.email;
     $("#meRole").textContent = me.role[0].toUpperCase() + me.role.slice(1);
     $("#usersCard").hidden = me.role !== "admin";
+    $("#sampleCard").hidden = !(me.role === "admin" && me.env !== "production");
     if (me.env !== "production") { $("#envBadge").textContent = me.env; $("#envBadge").hidden = false; }
   } catch (e) { $("#meEmail").textContent = "Couldn't confirm sign-in. Reload the page."; }
-  show(location.hash.slice(1));
+  route();
 }
 init();

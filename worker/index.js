@@ -1,10 +1,17 @@
 // Family Financial Plan worker. Every request: Access token check -> role lookup -> API or static app.
 // API (JSON):  GET /api/me                     any signed-in user
+//              GET /api/accounts[/<id>]        any signed-in user
+//              POST /api/import[?dry=1]        admin or editor (preview with dry=1, then commit)
+//              DELETE /api/snapshots/<id>      admin or editor (undo one account's upload for one date)
+//              POST /api/sample                admin, never on production (replace all data with made-up sample data)
 //              GET/POST /api/users             admin (list / add or change a person: editor or viewer)
 //              PUT/DELETE /api/users/<email>   admin (change role / remove)
 // Writes need same-origin JSON requests. Anything unauthenticated or unknown gets a bare 403/404.
 import { verifyAccessJwt, tokenFrom } from "./access.js";
 import * as U from "./users.js";
+import * as I from "./importer.js";
+import * as Q from "./accounts.js";
+import { samplePayload } from "./sample.js";
 
 const SECURITY_HEADERS = {
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
@@ -16,7 +23,7 @@ const SECURITY_HEADERS = {
   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
   "strict-transport-security": "max-age=31536000",
 };
-const MAX_BODY = 16 * 1024;
+const MAX_BODY = 16 * 1024, MAX_IMPORT = 4 * 1024 * 1024;
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status,
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...SECURITY_HEADERS } });
@@ -69,9 +76,9 @@ async function identify(req, env, url, deps) {
   return verifyAccessJwt(tokenFrom(req), env, { fetcher: deps.fetcher || fetch });
 }
 
-async function readJson(req) {
+async function readJson(req, max = MAX_BODY) {
   const raw = await req.text();
-  if (raw.length > MAX_BODY) return null;
+  if (raw.length > max) return null;
   try { const v = JSON.parse(raw); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; }
 }
 
@@ -79,6 +86,38 @@ async function api(req, env, url, user) {
   const path = url.pathname, method = req.method;
   if (path === "/api/me" && method === "GET") {
     return json({ email: user.email, role: user.role, canEdit: U.canEdit(user.role), env: env.ENV_NAME || "production" });
+  }
+
+  if (path === "/api/accounts" && method === "GET") return json(await Q.listAccounts(env));
+  let m = path.match(/^\/api\/accounts\/(\d{1,9})$/);
+  if (m && method === "GET") { const d = await Q.accountDetail(env, Number(m[1])); return d ? json(d) : json({ error: "not_found" }, 404); }
+
+  if (path === "/api/import" && method === "POST") {
+    if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
+    const body = await readJson(req, MAX_IMPORT);
+    if (!body) return json({ error: "bad_request", message: "The file was too large or couldn't be read." }, 400);
+    const existing = (await env.DB.prepare("SELECT label, provider, account_type FROM accounts").all()).results;
+    const v = I.validate(body, existing, new Date().toISOString().slice(0, 10));
+    if (v.errors.length) return json({ ok: false, errors: v.errors, warnings: v.warnings }, 422);
+    const summary = await I.describe(env, v);
+    if (url.searchParams.get("dry") === "1") return json({ ok: true, dry: true, summary, warnings: v.warnings });
+    await I.commit(env, v, { source: "upload", by: user.email });
+    return json({ ok: true, summary, warnings: v.warnings });
+  }
+
+  m = path.match(/^\/api\/snapshots\/(\d{1,9})$/);
+  if (m && method === "DELETE") {
+    if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
+    return (await Q.deleteSnapshot(env, Number(m[1]))) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  }
+
+  if (path === "/api/sample" && method === "POST") {
+    if (user.role !== "admin" || (env.ENV_NAME || "production") === "production") return json({ error: "forbidden" }, 403);
+    const v = I.validate(samplePayload(), [], "2026-12-31");
+    if (v.errors.length) return json({ ok: false, errors: v.errors }, 500);
+    await Q.wipeData(env);
+    await I.commit(env, v, { source: "sample", by: user.email });
+    return json({ ok: true, accounts: v.accounts.length, snapshots: v.snapshots.length, contributions: v.flows.length });
   }
 
   if (path === "/api/users" || path.startsWith("/api/users/")) {

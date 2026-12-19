@@ -9,10 +9,17 @@ export const ADMIN = "owner@example.com";
 
 export function makeDb() {
   const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys = ON");
   const dir = new URL("../migrations/", import.meta.url);
   for (const f of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) db.exec(readFileSync(new URL(f, dir), "utf8"));
   return {
     raw: db,
+    // D1's batch runs its statements as one transaction.
+    async batch(stmts) {
+      db.exec("BEGIN");
+      try { const out = []; for (const s of stmts) out.push(await s.run()); db.exec("COMMIT"); return out; }
+      catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
     prepare(sql) {
       let args = [];
       const stmt = db.prepare(sql);
