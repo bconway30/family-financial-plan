@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import * as P from "../worker/pricing.js";
 import { generateEstimates } from "../worker/schedules.js";
 
-const HISTORY_START = "2022-09-23";                 // a week before Oct 2022, so the first values have a price
+// Prices are fetched from 10 days before the earliest upload (so the first values have a price), not further back.
 const UA = { "user-agent": "Mozilla/5.0 (compatible; family-financial-plan price check)" };
 
 // ---------- D1 ----------
@@ -87,7 +87,9 @@ export async function run({ q, sources, today, from, log = console.log }) {
     const symbols = [...new Set(secs.flatMap(s => [s.feed_symbol, s.proxy_ticker]).filter(Boolean))];
     summary.symbols = symbols.length;
     const last = Object.fromEntries((await q("SELECT symbol, MAX(date) AS d FROM prices GROUP BY symbol")).map(r => [r.symbol, r.d]));
-    const startFor = sym => from || (last[sym] ? P.addDays(last[sym], -7) : HISTORY_START);
+    const firstUpload = (await q("SELECT MIN(as_of) AS d FROM snapshots"))[0].d;
+    const historyStart = firstUpload ? P.addDays(firstUpload, -10) : P.addDays(today, -10);
+    const startFor = sym => from || (last[sym] ? P.addDays(last[sym], -7) : historyStart);
     const got = [];
     const take = (sym, rows, source) => { for (const r of rows) got.push({ symbol: sym, ...r, source }); if (!rows.length) problem(`${sym}: no prices returned`); };
     const tsp = symbols.filter(s => s.startsWith("TSP:"));
@@ -103,13 +105,18 @@ export async function run({ q, sources, today, from, log = console.log }) {
         else take(sym, await sources.tiingo(sym, startFor(sym)), "tiingo");
       } catch (e) { problem(`${sym}: ${e.message}`); }
     }
-    for (let i = 0; i < got.length; i += 500) {
+    const storedRecent = new Map((await q("SELECT symbol, date, close, adj FROM prices WHERE date >= ?", [got.reduce((m, r) => r.date < m ? r.date : m, today)]))
+      .map(r => [r.symbol + "|" + r.date, r]));
+    const fresh = got.filter(r => { const o = storedRecent.get(r.symbol + "|" + r.date); return !o || o.close !== r.close || o.adj !== r.adj; });
+    summary.pricesFetched = got.length;
+    for (let i = 0; i < fresh.length; i += 500) {
       await q(`INSERT INTO prices (symbol, date, close, adj, source)
         SELECT json_extract(j.value,'$.symbol'), json_extract(j.value,'$.date'), json_extract(j.value,'$.close'), json_extract(j.value,'$.adj'), json_extract(j.value,'$.source')
-        FROM json_each(?) j WHERE true ON CONFLICT(symbol, date) DO UPDATE SET close = excluded.close, adj = excluded.adj, source = excluded.source`,
-        [JSON.stringify(got.slice(i, i + 500))]);
+        FROM json_each(?) j WHERE true ON CONFLICT(symbol, date) DO UPDATE SET close = excluded.close, adj = excluded.adj, source = excluded.source
+        WHERE prices.close <> excluded.close OR prices.adj <> excluded.adj`,
+        [JSON.stringify(fresh.slice(i, i + 500))]);
     }
-    summary.prices = got.length;
+    summary.prices = fresh.length;
 
     // 3. Values for every account, every weekday from `from` (or 14 days back) to today.
     const first = (await q("SELECT MIN(as_of) AS d FROM snapshots"))[0].d;
@@ -144,20 +151,31 @@ export async function run({ q, sources, today, from, log = console.log }) {
         const dates = [...new Set([...allDates, ...snaps.map(s => s.as_of).filter(d => d >= valueFrom)])].sort();
         for (const v of P.valueAccount(snaps, flows.filter(f => f.account_id === acct), dates, lookup)) rows.push({ account_id: acct, ...v });
       }
-      await q("DELETE FROM daily_values WHERE date >= ?", [valueFrom]);
-      for (let i = 0; i < rows.length; i += 500) {
+      // Write only values that are new or changed; remove only values that should no longer exist.
+      const stored = new Map((await q("SELECT account_id, date, value_cents, estimated, snapshot_date FROM daily_values WHERE date >= ?", [valueFrom]))
+        .map(r => [r.account_id + "|" + r.date, r]));
+      const wanted = new Set(rows.map(r => r.account_id + "|" + r.date));
+      const gone = [...stored.values()].filter(r => !wanted.has(r.account_id + "|" + r.date)).map(r => ({ account_id: r.account_id, date: r.date }));
+      const changed = rows.filter(r => { const o = stored.get(r.account_id + "|" + r.date);
+        return !o || o.value_cents !== r.value_cents || o.estimated !== r.estimated || o.snapshot_date !== r.snapshot_date; });
+      summary.valuesComputed = wanted.size;
+      if (gone.length) await q(`DELETE FROM daily_values WHERE EXISTS (SELECT 1 FROM json_each(?) j
+        WHERE json_extract(j.value,'$.account_id') = daily_values.account_id AND json_extract(j.value,'$.date') = daily_values.date)`, [JSON.stringify(gone)]);
+      summary.valuesRemoved = gone.length;
+      for (let i = 0; i < changed.length; i += 500) {
         await q(`INSERT INTO daily_values (account_id, date, value_cents, estimated, snapshot_date)
           SELECT json_extract(j.value,'$.account_id'), json_extract(j.value,'$.date'), json_extract(j.value,'$.value_cents'),
                  json_extract(j.value,'$.estimated'), json_extract(j.value,'$.snapshot_date')
           FROM json_each(?) j JOIN accounts a ON a.id = json_extract(j.value,'$.account_id') WHERE true
           ON CONFLICT(account_id, date) DO UPDATE SET value_cents = excluded.value_cents, estimated = excluded.estimated, snapshot_date = excluded.snapshot_date`,
-          [JSON.stringify(rows.slice(i, i + 500))]);
+          [JSON.stringify(changed.slice(i, i + 500))]);
       }
-      summary.values = rows.length;
+      summary.values = changed.length;
     }
     const status = summary.problems.length ? "partial" : "ok";
     await q("UPDATE job_runs SET finished_at = ?, status = ?, summary = ? WHERE id = ?", [new Date().toISOString(), status, JSON.stringify(summary), runId]);
-    log(`${status}: ${summary.symbols} symbols, ${summary.prices} prices, ${summary.values} daily values, ${summary.problems.length} problem(s)`);
+    log(`${status}: ${summary.symbols} symbols; prices fetched ${summary.pricesFetched ?? 0}, written ${summary.prices}; ` +
+      `values computed ${summary.valuesComputed ?? 0}, written ${summary.values}, removed ${summary.valuesRemoved ?? 0}; ${summary.problems.length} problem(s)`);
     return { status, summary };
   } catch (e) {
     summary.problems.push(e.message);

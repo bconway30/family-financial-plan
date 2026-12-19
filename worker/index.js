@@ -17,7 +17,7 @@ import { verifyAccessJwt, tokenFrom } from "./access.js";
 import * as U from "./users.js";
 import * as I from "./importer.js";
 import * as Q from "./accounts.js";
-import { samplePayload } from "./sample.js";
+import { samplePayload, SAMPLE_SCHEDULE } from "./sample.js";
 import { validFeed } from "./pricing.js";
 import * as S from "./schedules.js";
 
@@ -193,6 +193,9 @@ async function api(req, env, url, user) {
     if (v.errors.length) return json({ ok: false, errors: v.errors }, 500);
     await Q.wipeData(env);
     await I.commit(env, v, { source: "sample", by: user.email });
+    const sc = SAMPLE_SCHEDULE;
+    await env.DB.prepare(`INSERT INTO payday_schedules (account_id, frequency, first_date, employee_cents, employer_cents, notes)
+      SELECT id, ?, ?, ?, ?, 'Made-up sample' FROM accounts WHERE label = ?`).bind(sc.frequency, sc.first_date, sc.employee_cents, sc.employer_cents, sc.account).run();
     return json({ ok: true, accounts: v.accounts.length, snapshots: v.snapshots.length, contributions: v.flows.length });
   }
 

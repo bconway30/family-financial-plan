@@ -247,14 +247,16 @@ async function onFile() {
     el("div", { className: "card" }, el("h2", { textContent: "Ready to save" }),
       el("ul", { className: "plain" },
         el("li", { textContent: `${s.accounts.new.length} new account(s)` + (s.accounts.updated ? `, ${s.accounts.updated} updated` : "") }),
-        el("li", { textContent: `${s.snapshots.length} account snapshot(s) from ${s.holdingRows} holding rows` + (replaced ? ` — ${replaced} replace earlier uploads for the same date` : "") }),
+        el("li", { textContent: `${s.snapshots.length - s.unchangedSnapshots} new or changed account snapshot(s)` +
+          (s.unchangedSnapshots ? `, ${s.unchangedSnapshots} unchanged (skipped)` : "") +
+          (replaced - s.unchangedSnapshots > 0 ? ` — ${replaced - s.unchangedSnapshots} replace earlier uploads for the same date` : "") }),
         el("li", { textContent: `${s.contributions.new} new contribution row(s), ${money(s.contributions.total_cents)}` + (s.contributions.alreadyStored ? ` (${s.contributions.alreadyStored} already saved, skipped)` : "") })),
       el("div", { className: "row" },
         el("button", { type: "button", textContent: "Save", onclick: saveImport }),
         el("button", { type: "button", className: "ghost", textContent: "Cancel", onclick: () => { $("#fileInput").value = ""; out.replaceChildren(); pendingImport = null; } }))),
     s.snapshots.length ? el("div", { className: "card" }, el("h2", { textContent: "Snapshots" }),
       el("table", { className: "t" }, el("tbody", {}, s.snapshots.slice(0, 60).map(x => el("tr", {},
-        el("td", {}, x.account, el("div", { className: "sub", textContent: day(x.as_of) + " · " + plural(x.rows, "row") + (x.replaces ? " · replaces" : "") +
+        el("td", {}, x.account, el("div", { className: "sub", textContent: day(x.as_of) + " · " + plural(x.rows, "row") + (x.unchanged ? " · unchanged" : x.replaces ? " · replaces" : "") +
           (x.unvested_cents ? ` · ${money(x.unvested_cents)} unvested` : "") })),
         el("td", { className: "n", textContent: money(x.value_cents) }))))),
       s.snapshots.length > 60 ? el("p", { className: "sub", textContent: `…and ${s.snapshots.length - 60} more` }) : null) : null,
