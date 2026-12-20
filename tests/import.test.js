@@ -138,7 +138,7 @@ test("sample data loads on preview for the admin only, and never on production",
   const r = await call("/api/sample", { method: "POST" });
   assert.equal(r.status, 200);
   assert.equal(r.data.accounts, 18);
-  assert.equal(r.data.snapshots, 18 * 17);
+  assert.equal(r.data.snapshots, 18 * 3);
   const d = (await call("/api/accounts")).data;
   assert.equal(d.as_of.newest, "2026-11-30");
   const prod = await setup({ ENV_NAME: "production" });

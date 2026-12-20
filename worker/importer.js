@@ -121,43 +121,85 @@ export function validate(payload, existing, today) {
   return { errors, warnings, accounts, holdings, flows, snapshots: [...snaps.values()].sort((x, y) => (x.account + x.as_of).localeCompare(y.account + y.as_of)) };
 }
 
-// Summary for the preview screen (adds which snapshots replace existing ones and which flows are already stored).
-export async function describe(env, v) {
-  const existingSnaps = new Set((await env.DB.prepare(
-    "SELECT a.label, s.as_of FROM snapshots s JOIN accounts a ON a.id = s.account_id").all()).results.map(r => (r.label + "|" + r.as_of).toLowerCase()));
-  const existingFlows = new Set((await env.DB.prepare(
+// What would actually change: new or changed accounts, snapshots whose holdings differ from what's stored, and
+// contributions not stored yet. Unchanged rows are skipped, so re-uploading a whole master workbook writes very little.
+const fp = h => JSON.stringify([h.key, h.units, h.unit_value, h.market_value_cents, h.cost_basis_cents ?? null, h.vested,
+  h.interest_rate ?? null, h.maturity ?? null, h.notes || ""]);
+const ACCT_FIELDS = ["owner", "provider", "account_type", "tax_treatment", "goal", "contributes", "notes"];
+
+export async function plan(env, v) {
+  const lc = s => String(s).toLowerCase();
+  const keys = JSON.stringify(v.snapshots.map(s => ({ account: s.account, as_of: s.as_of })));
+  const stored = (await env.DB.prepare(`SELECT a.label, s.as_of, sec.key, h.units, h.unit_value, h.market_value_cents, h.cost_basis_cents,
+      h.vested, h.interest_rate, h.maturity, h.notes
+    FROM snapshots s JOIN accounts a ON a.id = s.account_id
+    JOIN json_each(?) j ON a.label = json_extract(j.value, '$.account') AND s.as_of = json_extract(j.value, '$.as_of')
+    LEFT JOIN holdings h ON h.snapshot_id = s.id LEFT JOIN securities sec ON sec.id = h.security_id`).bind(keys).all()).results;
+  const have = new Map();
+  for (const r of stored) {
+    const k = lc(r.label + "|" + r.as_of);
+    if (!have.has(k)) have.set(k, []);
+    if (r.key) have.get(k).push(fp(r));
+  }
+  const incoming = new Map();
+  for (const h of v.holdings) { const k = lc(h.account + "|" + h.as_of); if (!incoming.has(k)) incoming.set(k, []); incoming.get(k).push(fp(h)); }
+  const same = (a, b) => a && b && a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
+  const snapshots = v.snapshots.map(s => {
+    const k = lc(s.account + "|" + s.as_of);
+    return { ...s, replaces: have.has(k), unchanged: same(have.get(k), incoming.get(k)) };
+  });
+  const changedKeys = new Set(snapshots.filter(s => !s.unchanged).map(s => lc(s.account + "|" + s.as_of)));
+
+  const storedFlows = new Set((await env.DB.prepare(
     "SELECT a.label, f.date, f.type, f.amount_cents FROM cash_flows f JOIN accounts a ON a.id = f.account_id").all()).results
-    .map(r => [r.label, r.date, r.type, r.amount_cents].join("|").toLowerCase()));
-  const newFlows = v.flows.filter(f => !existingFlows.has([f.account, f.date, f.type, f.amount_cents].join("|").toLowerCase()));
+    .map(r => lc([r.label, r.date, r.type, r.amount_cents].join("|"))));
+  const flows = v.flows.filter(f => !storedFlows.has(lc([f.account, f.date, f.type, f.amount_cents].join("|"))));
+
+  const storedAccts = new Map((await env.DB.prepare(`SELECT label, ${ACCT_FIELDS.join(", ")}, active FROM accounts`).all()).results.map(a => [lc(a.label), a]));
+  const accounts = v.accounts.filter(a => { const o = storedAccts.get(lc(a.label)); return !o || !o.active || ACCT_FIELDS.some(f => (o[f] ?? "") !== (a[f] ?? "")); });
+
+  return { snapshots, flows, accounts, holdings: v.holdings.filter(h => changedKeys.has(lc(h.account + "|" + h.as_of))),
+    changedSnapshots: snapshots.filter(s => !s.unchanged), storedFlowCount: v.flows.length - flows.length };
+}
+
+// Summary for the preview screen.
+export async function describe(env, v) {
+  const p = await plan(env, v);
   return {
-    accounts: { new: v.accounts.filter(a => a.isNew).map(a => a.label), updated: v.accounts.filter(a => !a.isNew).length },
-    snapshots: v.snapshots.map(s => ({ ...s, replaces: existingSnaps.has((s.account + "|" + s.as_of).toLowerCase()) })),
-    contributions: { new: newFlows.length, alreadyStored: v.flows.length - newFlows.length,
-      total_cents: newFlows.reduce((t, f) => t + f.amount_cents, 0) },
+    accounts: { new: v.accounts.filter(a => a.isNew).map(a => a.label), updated: p.accounts.filter(a => !a.isNew).length,
+      unchanged: v.accounts.length - p.accounts.length },
+    snapshots: p.snapshots,
+    unchangedSnapshots: p.snapshots.filter(s => s.unchanged).length,
+    contributions: { new: p.flows.length, alreadyStored: p.storedFlowCount, total_cents: p.flows.reduce((t, f) => t + f.amount_cents, 0) },
     holdingRows: v.holdings.length,
   };
 }
 
 // One transaction: rows travel as JSON parameters so a large backfill is still a handful of statements.
+// Only what changed is written (see plan).
 export async function commit(env, v, { source = "upload", by }) {
+  const p = await plan(env, v);
   const J = x => JSON.stringify(x);
-  const snapKeys = v.snapshots.map(s => ({ account: s.account, as_of: s.as_of }));
-  const secs = [...new Map(v.holdings.map(h => [h.key, { key: h.key, name: h.name, ticker: h.ticker, price_source: h.price_source }])).values()];
+  const snapKeys = p.changedSnapshots.map(s => ({ account: s.account, as_of: s.as_of }));
+  const secs = [...new Map(p.holdings.map(h => [h.key, { key: h.key, name: h.name, ticker: h.ticker, price_source: h.price_source }])).values()];
   const x = (j, f) => `json_extract(${j}.value, '$.${f}')`;
-  const touched = [...snapKeys, ...v.flows.map(f => ({ account: f.account, as_of: f.date }))];
-  const stmts = [
+  const touched = [...snapKeys, ...p.flows.map(f => ({ account: f.account, as_of: f.date }))];
+  const stmts = [];
+  if (touched.length) stmts.push(
     // Daily values from these dates on are stale; the next price run recomputes them.
     env.DB.prepare(`DELETE FROM daily_values WHERE EXISTS (SELECT 1 FROM json_each(?) j JOIN accounts a ON a.label = ${x("j", "account")}
-      WHERE a.id = daily_values.account_id AND daily_values.date >= ${x("j", "as_of")})`).bind(J(touched)),
+      WHERE a.id = daily_values.account_id AND daily_values.date >= ${x("j", "as_of")})`).bind(J(touched)));
+  if (p.accounts.length) stmts.push(
     env.DB.prepare(`INSERT INTO accounts (label, owner, provider, account_type, tax_treatment, goal, contributes, notes)
-      SELECT ${["label", "owner", "provider", "account_type", "tax_treatment", "goal", "contributes", "notes"].map(f => x("j", f)).join(", ")}
+      SELECT ${["label", ...ACCT_FIELDS].map(f => x("j", f)).join(", ")}
       FROM json_each(?) j WHERE true
       ON CONFLICT(label) DO UPDATE SET owner = excluded.owner, provider = excluded.provider, account_type = excluded.account_type,
         tax_treatment = excluded.tax_treatment, goal = excluded.goal, contributes = excluded.contributes, notes = excluded.notes,
-        active = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`).bind(J(v.accounts)),
+        active = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`).bind(J(p.accounts)));
+  if (snapKeys.length) stmts.push(
     env.DB.prepare(`INSERT INTO securities (key, name, ticker, price_source)
-      SELECT ${x("j", "key")}, ${x("j", "name")}, ${x("j", "ticker")}, ${x("j", "price_source")} FROM json_each(?) j WHERE true
-      ON CONFLICT(key) DO NOTHING`).bind(J(secs)),
+      SELECT ${x("j", "key")}, ${x("j", "name")}, ${x("j", "ticker")}, ${x("j", "price_source")} FROM json_each(?) j
+      WHERE NOT EXISTS (SELECT 1 FROM securities WHERE key = ${x("j", "key")})`).bind(J(secs)),
     env.DB.prepare(`DELETE FROM holdings WHERE snapshot_id IN (SELECT s.id FROM snapshots s JOIN accounts a ON a.id = s.account_id
       JOIN json_each(?) j ON a.label = ${x("j", "account")} AND s.as_of = ${x("j", "as_of")})`).bind(J(snapKeys)),
     env.DB.prepare(`DELETE FROM snapshots WHERE id IN (SELECT s.id FROM snapshots s JOIN accounts a ON a.id = s.account_id
@@ -167,11 +209,12 @@ export async function commit(env, v, { source = "upload", by }) {
     env.DB.prepare(`INSERT INTO holdings (snapshot_id, security_id, units, unit_value, market_value_cents, cost_basis_cents, vested, interest_rate, maturity, notes)
       SELECT s.id, sec.id, ${["units", "unit_value", "market_value_cents", "cost_basis_cents", "vested", "interest_rate", "maturity", "notes"].map(f => x("j", f)).join(", ")}
       FROM json_each(?) j JOIN accounts a ON a.label = ${x("j", "account")}
-      JOIN snapshots s ON s.account_id = a.id AND s.as_of = ${x("j", "as_of")} JOIN securities sec ON sec.key = ${x("j", "key")}`).bind(J(v.holdings)),
+      JOIN snapshots s ON s.account_id = a.id AND s.as_of = ${x("j", "as_of")} JOIN securities sec ON sec.key = ${x("j", "key")}`).bind(J(p.holdings)));
+  if (p.flows.length) stmts.push(
     env.DB.prepare(`INSERT INTO cash_flows (account_id, date, type, amount_cents, notes)
       SELECT a.id, ${x("j", "date")}, ${x("j", "type")}, ${x("j", "amount_cents")}, ${x("j", "notes")}
       FROM json_each(?) j JOIN accounts a ON a.label = ${x("j", "account")} WHERE true
-      ON CONFLICT(account_id, date, type, amount_cents) DO NOTHING`).bind(J(v.flows)),
-  ];
-  await env.DB.batch(stmts);
+      ON CONFLICT(account_id, date, type, amount_cents) DO NOTHING`).bind(J(p.flows)));
+  if (stmts.length) await env.DB.batch(stmts);
+  return { snapshotsWritten: snapKeys.length, holdingsWritten: p.holdings.length, flowsWritten: p.flows.length, accountsWritten: p.accounts.length };
 }

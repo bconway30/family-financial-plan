@@ -3,7 +3,7 @@ import { readFile } from "./sheet-read.js";
 
 const $ = s => document.querySelector(s);
 const TABS = { dashboard: "Dashboard", accounts: "Accounts", goals: "Goals", more: "More" };
-const TAB_OF = { account: "accounts", upload: "accounts", contributions: "accounts" };
+const TAB_OF = { account: "accounts", upload: "accounts", contributions: "accounts", profile: "more" };
 let me = null, pendingImport = null;
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -37,10 +37,55 @@ function route() {
   document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-" + name; });
   const tab = TAB_OF[name] || name;
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.view === tab));
-  $("#title").textContent = { upload: "Upload", contributions: "Contributions" }[name] || TABS[tab];
+  $("#title").textContent = { upload: "Upload", contributions: "Contributions", profile: "Fund profile" }[name] || TABS[tab];
   window.scrollTo(0, 0);
-  ({ dashboard: showDashboard, accounts: showAccounts, account: () => showAccount(arg), upload: showUpload, contributions: showContributions,
+  ({ dashboard: showDashboard, accounts: showAccounts, account: () => showAccount(arg), upload: showUpload, contributions: showContributions, profile: () => showProfile(arg),
      more: showMore }[name] || (() => {}))();
+}
+
+// ---------- performance ----------
+const PERIOD_LABEL = { "1M": "1 month", "3M": "3 months", YTD: "Year to date", "1Y": "1 year", ALL: "All" };
+let perfPeriod = "YTD";
+const pct = r => r === null || r === undefined ? "—" : (r >= 0 ? "+" : "−") + Math.abs(r * 100).toFixed(1) + "%";
+const signedMoney = c => (c >= 0 ? "+" : "−") + money(Math.abs(c));
+const cls = c => c > 0 ? "pos" : c < 0 ? "neg" : "";
+
+function perfChart(series) {
+  if (!series || series.length < 2) return null;
+  const W = 300, H = 150, pad = 6, vals = series.flatMap(r => [r[1], r[2]]);
+  const min = Math.min(...vals), max = Math.max(...vals);
+  const x = i => (i / (series.length - 1)) * W, y = v => H - pad - ((v - min) / (max - min || 1)) * (H - 2 * pad);
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("preserveAspectRatio", "none"); svg.classList.add("chart");
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Value compared with money put in");
+  for (const [k, c] of [[2, "c"], [1, "v"]]) {
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", "M" + series.map((r, i) => `${x(i).toFixed(1)},${y(r[k]).toFixed(1)}`).join("L")); p.setAttribute("class", c);
+    svg.append(p);
+  }
+  return el("div", {}, svg, el("div", { className: "legend" }, el("span", {}, el("i"), "Value"), el("span", {}, el("i", { className: "c" }), "Money put in")));
+}
+
+function perfCard(p, title, onPeriod) {
+  const chips = el("div", { className: "chips" }, Object.keys(PERIOD_LABEL).map(k =>
+    el("button", { type: "button", className: k === perfPeriod ? "on" : "", textContent: k === "YTD" ? "YTD" : k === "ALL" ? "All" : k,
+      ariaLabel: PERIOD_LABEL[k], onclick: () => { perfPeriod = k; onPeriod(); } })));
+  if (!p) return el("div", { className: "card" }, el("h2", { textContent: title }), chips,
+    el("p", { className: "muted small", textContent: "Performance appears after the next nightly price run." }));
+  const ret = p.annualized ? " a year" : "";
+  return el("div", { className: "card" }, el("h2", { textContent: title }), chips,
+    el("p", { className: "sub", textContent: `${day(p.start)} – ${day(p.end)}${p.end_estimated ? " · latest values estimated" : ""}` }),
+    el("div", { className: "split" },
+      el("div", {}, "Value at start", el("b", { textContent: money(p.start_cents) })),
+      el("div", {}, "Value now", el("b", { textContent: money(p.end_cents) })),
+      el("div", {}, "You added", el("b", { className: cls(p.added_cents), textContent: signedMoney(p.added_cents) })),
+      el("div", {}, "Markets added", el("b", { className: cls(p.gain_cents), textContent: signedMoney(p.gain_cents) })),
+      el("div", {}, "Your return" + ret, el("b", { className: cls(p.personal_return), textContent: pct(p.personal_return) })),
+      el("div", {}, "Investments' return" + ret, el("b", { className: cls(p.twr), textContent: pct(p.twr) })),
+      el("div", {}, `${p.benchmark.name}, same dates` + ret, el("b", { className: cls(p.benchmark.return), textContent: pct(p.benchmark.return) }))),
+    perfChart(p.series),
+    el("p", { className: "sub", textContent: "Your return counts when you added money; the investments' return doesn't, so it compares fairly with the "
+      + p.benchmark.name + "." + (p.added_estimated_cents ? ` Includes ${money(p.added_estimated_cents)} of estimated contributions.` : "") }));
 }
 
 // ---------- dashboard ----------
@@ -54,10 +99,63 @@ async function showDashboard() {
     pb.textContent = d.pending_contributions === 1 ? "1 estimated contribution to confirm ›" : `${d.pending_contributions} estimated contributions to confirm ›`;
     const goals = {};
     for (const a of d.accounts) goals[a.goal] = (goals[a.goal] || 0) + a.value_cents;
+    let perf = { all: null, goals: [] };
+    try { perf = await api("/api/performance?period=" + perfPeriod); } catch {}
+    const gp = Object.fromEntries(perf.goals.map(g => [g.goal, g]));
+    $("#dashPerf").replaceChildren(d.accounts.length ? perfCard(perf.all, "Performance", showDashboard) : "");
     $("#dashGoals").replaceChildren(...(d.accounts.length ? [el("div", { className: "card" }, el("h2", { textContent: "By goal" }),
-      el("table", { className: "t" }, el("tbody", {}, Object.entries(goals).sort((a, b) => goalRank(a[0]) - goalRank(b[0])).map(([g, c]) =>
-        el("tr", {}, el("td", { textContent: g }), el("td", { className: "n", textContent: money(c) }))))))] : []));
+      el("p", { className: "sub", textContent: PERIOD_LABEL[perfPeriod] + ": added · markets · your return" }),
+      el("table", { className: "t" }, el("tbody", {}, Object.entries(goals).sort((a, b) => goalRank(a[0]) - goalRank(b[0])).map(([g, c]) => {
+        const p = gp[g];
+        return el("tr", {}, el("td", {}, g, p ? el("div", { className: "sub", textContent:
+            `${signedMoney(p.added_cents)} · ${signedMoney(p.gain_cents)} · ${pct(p.personal_return)}${p.annualized ? "/yr" : ""}` }) : null),
+          el("td", { className: "n", textContent: money(c) }));
+      }))))] : []));
+    if (d.accounts.length) loadMix();
   } catch (e) { $("#dashAsOf").textContent = "Couldn't load balances (" + e.message + ")."; }
+}
+
+const p0 = v => (v === null || v === undefined ? "—" : v.toFixed(0) + "%");
+function bar(label, value, target) {
+  const v = Math.max(0, Math.min(100, value || 0));
+  const track = el("div", { className: "track" }, el("div", { className: "fill", style: `width:${v}%` }));
+  if (target !== undefined && target !== null) track.append(el("div", { className: "mark", style: `left:calc(${Math.min(100, target)}% - 1px)`, title: "Target" }));
+  return el("div", { className: "bar" }, el("div", { className: "lbl" }, el("span", { textContent: label }),
+    el("span", { textContent: p0(value) + (target !== undefined && target !== null ? ` · target ${p0(target)}` : "") })), track);
+}
+async function loadMix() {
+  try {
+    const [ret, all] = await Promise.all([api("/api/mix?scope=" + encodeURIComponent("goal:Retirement")), api("/api/mix?scope=all")]);
+    const cards = [];
+    if (ret.total_cents) {
+      const t = ret.target;
+      cards.push(el("div", { className: "card" }, el("h2", { textContent: "Retirement mix vs target" }),
+        t ? el("p", { className: "sub", textContent: `Target glides from ${t.stocks_start}% stocks (${t.start_year}) to ${t.stocks_end}% (${t.end_year}); this year ${p0(t.stocks)}. US is ${t.us_share}% of stocks.` }) : null,
+        el("div", { className: "bars" },
+          bar("Stocks", ret.mix.stocks, t && t.stocks),
+          bar("Bonds and stable value", ret.mix.bonds, null),
+          bar("Cash", ret.mix.cash, null),
+          t ? bar("Bonds + cash", ret.mix.bonds + ret.mix.cash, t.bonds_cash) : null,
+          ret.us_pct_of_stocks !== null ? bar("US share of stocks", ret.us_pct_of_stocks, t && t.us_share) : null,
+          ret.mix.unknown > 0.5 ? bar("No profile yet", ret.mix.unknown, null) : null),
+        ret.flags.length ? el("ul", { className: "flags" }, ret.flags.map(f => el("li", { textContent: f }))) : el("p", { className: "small pos", textContent: "Within 5 points of target." })));
+    }
+    if (all.total_cents) {
+      cards.push(el("div", { className: "card" }, el("h2", { textContent: "Where your stocks are" }),
+        el("p", { className: "sub", textContent: "All investments except the cash reserve. Shares of the stock portion." }),
+        el("div", { className: "bars" }, all.regions.map(r => bar(r.label, r.pct)),
+          all.china_pct > 0.5 ? bar("…of which China", all.china_pct) : null,
+          all.region_unknown_pct > 0.5 ? bar("Region not known yet", all.region_unknown_pct) : null),
+        el("h2", { textContent: "Concentration", style: "margin-top:1rem" }),
+        el("table", { className: "t" }, el("tbody", {},
+          el("tr", {}, el("td", { textContent: "Employer stock (vested)" }), el("td", { className: "n", textContent: p0(all.employer_pct) })),
+          all.largest.map(s => el("tr", {}, el("td", {}, "Largest: " + s.name, s.ticker ? el("span", { className: "tag", textContent: s.ticker }) : null), el("td", { className: "n", textContent: p0(s.pct) }))))),
+        el("p", { className: "sub", textContent: "Index funds hold hundreds of companies, so a large share in one fund isn't the same risk as one company." }),
+        all.flags.length ? el("ul", { className: "flags" }, all.flags.map(f => el("li", { textContent: f }))) : null,
+        all.unprofiled.length ? el("p", { className: "sub", textContent: `No profile yet: ${all.unprofiled.slice(0, 6).join(", ")}${all.unprofiled.length > 6 ? "…" : ""}. Add them under More → Prices.` }) : null));
+    }
+    $("#dashMix").replaceChildren(...cards);
+  } catch (e) { $("#dashMix").replaceChildren(el("p", { className: "err", textContent: "Couldn't load the mix (" + e.message + ")." })); }
 }
 const asOfText = d => !d.as_of ? "No uploads yet." : (d.as_of.oldest === d.as_of.newest ? "As of " + day(d.as_of.newest)
   : `As of ${day(d.as_of.oldest)} – ${day(d.as_of.newest)}`) + (d.accounts.some(a => a.estimated) ? " · includes estimates since your last uploads" : "");
@@ -112,6 +210,9 @@ async function showAccount(id) {
           (h.interest_rate ? ` · ${(h.interest_rate * 100).toFixed(2)}%` : "") + (h.maturity ? ` · matures ${day(h.maturity)}` : "") })),
       el("td", { className: "n", textContent: money(h.market_value_cents) })));
     const canEdit = me && me.canEdit;
+    let perf = null;
+    try { perf = (await api(`/api/performance?scope=account:${a.id}&period=${perfPeriod}`)).perf; } catch {}
+    const perfBox = perfCard(perf, "Performance", () => showAccount(id));
     box.replaceChildren(...[
       el("div", { className: "card" },
         el("div", { className: "sub", textContent: `${a.provider} · ${a.account_type} · ${a.owner} · ${a.tax_treatment}` }),
@@ -121,6 +222,7 @@ async function showAccount(id) {
         sparkline(d.daily.length > 1 ? d.daily : d.history),
         el("p", { className: "small", textContent: `Net contributions on record: ${money(d.external_contributions_cents)}` +
           (d.external_contributions_cents !== d.net_contributions_cents ? ` (plus ${money(d.net_contributions_cents - d.external_contributions_cents)} moved between your own accounts)` : "") })),
+      perfBox,
       vested.length ? el("div", { className: "card" }, el("h2", { textContent: "Holdings" }),
         el("p", { className: "sub", textContent: `Units and prices as uploaded on ${day(latest.as_of)}` }),
         el("table", { className: "t" }, el("tbody", {}, holdingRows(vested)))) : null,
@@ -140,6 +242,31 @@ async function showAccount(id) {
               try { await api("/api/snapshots/" + h.id, { method: "DELETE" }); showAccount(id); } catch (e) { alert("Couldn't delete (" + e.message + ")."); }
             } })) : null)))))].filter(Boolean));
   } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: "Couldn't load this account (" + e.message + ")." })); }
+}
+
+// ---------- fund profile ----------
+async function showProfile(id) {
+  const box = $("#profileBody"), edit = me && me.canEdit;
+  let s;
+  try { s = (await api("/api/pricing")).securities.find(x => String(x.id) === String(id)); } catch {}
+  if (!s) { box.replaceChildren(el("p", { className: "err", textContent: "Fund not found." })); return; }
+  const f = (k, label) => { const i = el("input", { type: "text", inputMode: "decimal", value: s[k] ?? "", disabled: !edit, placeholder: "%" }); i.dataset.k = k; return el("label", {}, label, i); };
+  const emp = el("input", { type: "checkbox", checked: !!s.employer_stock, disabled: !edit });
+  const msg = el("p", { className: "msg", role: "status" });
+  box.replaceChildren(el("div", { className: "card" }, el("h2", { textContent: s.name }),
+    el("p", { className: "sub", textContent: (s.ticker ? s.ticker + " · " : "") + (s.profile_source ? `${s.profile_source}${s.profile_as_of ? " · " + day(s.profile_as_of) : ""}` : "No profile yet") }),
+    el("p", { className: "sub", textContent: "From the fund's fact sheet: its split of stocks, bonds and cash (adding to 100), then where its stocks are (adding to 100)." }),
+    el("div", { className: "stack" },
+      el("div", { className: "grid2" }, f("stocks_pct", "Stocks %"), f("bonds_pct", "Bonds %"), f("cash_pct", "Cash %")),
+      el("div", { className: "grid2" }, f("region_us", "US %"), f("region_europe", "Europe %"), f("region_dev_apac", "Developed Asia-Pacific %"),
+        f("region_em_asia", "Emerging Asia %"), f("region_other", "Other %"), f("china_pct", "…of which China %")),
+      el("label", { style: "display:flex;gap:.5rem;align-items:center" }, emp, "This is my employer's stock"),
+      edit ? el("button", { type: "button", textContent: "Save profile", onclick: async () => {
+        const body = { employer_stock: emp.checked };
+        box.querySelectorAll("input[data-k]").forEach(i => { body[i.dataset.k] = i.value.trim(); });
+        try { await api(`/api/securities/${s.id}/profile`, { method: "PUT", body: JSON.stringify(body) }); msg.textContent = "Saved."; }
+        catch (e) { msg.textContent = e.message; }
+      } }) : null, msg)));
 }
 
 // ---------- contributions ----------
@@ -247,14 +374,16 @@ async function onFile() {
     el("div", { className: "card" }, el("h2", { textContent: "Ready to save" }),
       el("ul", { className: "plain" },
         el("li", { textContent: `${s.accounts.new.length} new account(s)` + (s.accounts.updated ? `, ${s.accounts.updated} updated` : "") }),
-        el("li", { textContent: `${s.snapshots.length} account snapshot(s) from ${s.holdingRows} holding rows` + (replaced ? ` — ${replaced} replace earlier uploads for the same date` : "") }),
+        el("li", { textContent: `${s.snapshots.length - s.unchangedSnapshots} new or changed account snapshot(s)` +
+          (s.unchangedSnapshots ? `, ${s.unchangedSnapshots} unchanged (skipped)` : "") +
+          (replaced - s.unchangedSnapshots > 0 ? ` — ${replaced - s.unchangedSnapshots} replace earlier uploads for the same date` : "") }),
         el("li", { textContent: `${s.contributions.new} new contribution row(s), ${money(s.contributions.total_cents)}` + (s.contributions.alreadyStored ? ` (${s.contributions.alreadyStored} already saved, skipped)` : "") })),
       el("div", { className: "row" },
         el("button", { type: "button", textContent: "Save", onclick: saveImport }),
         el("button", { type: "button", className: "ghost", textContent: "Cancel", onclick: () => { $("#fileInput").value = ""; out.replaceChildren(); pendingImport = null; } }))),
     s.snapshots.length ? el("div", { className: "card" }, el("h2", { textContent: "Snapshots" }),
       el("table", { className: "t" }, el("tbody", {}, s.snapshots.slice(0, 60).map(x => el("tr", {},
-        el("td", {}, x.account, el("div", { className: "sub", textContent: day(x.as_of) + " · " + plural(x.rows, "row") + (x.replaces ? " · replaces" : "") +
+        el("td", {}, x.account, el("div", { className: "sub", textContent: day(x.as_of) + " · " + plural(x.rows, "row") + (x.unchanged ? " · unchanged" : x.replaces ? " · replaces" : "") +
           (x.unvested_cents ? ` · ${money(x.unvested_cents)} unvested` : "") })),
         el("td", { className: "n", textContent: money(x.value_cents) }))))),
       s.snapshots.length > 60 ? el("p", { className: "sub", textContent: `…and ${s.snapshots.length - 60} more` }) : null) : null,
@@ -296,7 +425,8 @@ async function loadPricing() {
             : "Cash · stays at uploaded balance (add an interest rate on the Holdings sheet to grow it)")
           : s.proxy_ticker ? `No own price · follows ${s.proxy_ticker} (est.)`
           : s.interest_rate ? `No market price · grows at ${(s.interest_rate * 100).toFixed(2)}% (est.)` : "No price source · stays at uploaded value" })),
-      me && me.canEdit ? el("td", { className: "n" }, el("button", { className: "link edit", type: "button", textContent: "Edit", onclick: () => editFeed(s) })) : null));
+      el("td", { className: "n" }, el("a", { className: "back", href: "#profile/" + s.id, textContent: s.stocks_pct === null ? "Profile" : "Profile ✓" }),
+        me && me.canEdit ? el("button", { className: "link edit", type: "button", textContent: "Source", onclick: () => editFeed(s) }) : null)));
     box.replaceChildren(...[status, problems, el("table", { className: "t" }, el("tbody", {}, rows))].filter(Boolean));
   } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: "Couldn't load prices (" + e.message + ")." })); }
 }

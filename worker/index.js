@@ -5,6 +5,9 @@
 //              DELETE /api/snapshots/<id>      admin or editor (undo one account's upload for one date)
 //              GET /api/pricing                any signed-in user (price job runs, price source per security)
 //              PUT /api/securities/<id>        admin or editor (set price feed / proxy by hand)
+//              GET /api/mix?scope=all|goal:<g>  any signed-in user (mix vs target, regions, concentration)
+//              PUT /api/securities/<id>/profile admin or editor (a fund's stocks/bonds/cash and regions)
+//              GET /api/performance?period=&scope=  any signed-in user (stored by the nightly job)
 //              GET /api/contributions          any signed-in user (estimates to confirm, recent, payday schedules)
 //              POST /api/contributions         admin or editor (add a contribution; confirmed)
 //              PUT/DELETE /api/contributions/<id>  admin or editor (confirm / change amount / dismiss or delete)
@@ -17,7 +20,7 @@ import { verifyAccessJwt, tokenFrom } from "./access.js";
 import * as U from "./users.js";
 import * as I from "./importer.js";
 import * as Q from "./accounts.js";
-import { samplePayload } from "./sample.js";
+import { samplePayload, SAMPLE_SCHEDULE } from "./sample.js";
 import { validFeed } from "./pricing.js";
 import * as S from "./schedules.js";
 
@@ -120,6 +123,23 @@ async function api(req, env, url, user) {
   }
 
   if (path === "/api/pricing" && method === "GET") return json(await Q.pricing(env));
+  if (path === "/api/mix" && method === "GET") {
+    const scope = url.searchParams.get("scope") || "all";
+    if (!/^(all|goal:[\w ()\-]{1,40})$/.test(scope)) return json({ error: "bad_scope" }, 400);
+    return json(await Q.mixView(env, scope));
+  }
+  m = path.match(/^\/api\/securities\/(\d{1,9})\/profile$/);
+  if (m && method === "PUT") {
+    if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
+    const c = Q.checkProfile((await readJson(req)) || {});
+    if (c.error) return json({ error: "invalid", message: c.error }, 400);
+    return (await Q.setProfile(env, Number(m[1]), c.p)) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  }
+  if (path === "/api/performance" && method === "GET") {
+    const scope = url.searchParams.get("scope");
+    if (scope && !/^(all|goal:[\w ()\-]{1,40}|account:\d{1,9})$/.test(scope)) return json({ error: "bad_scope" }, 400);
+    return json(await Q.performance(env, url.searchParams.get("period") || "YTD", scope));
+  }
 
   if (path === "/api/contributions" && method === "GET") return json(await S.contributionsView(env));
   if ((path === "/api/contributions" || path.startsWith("/api/contributions/") || path === "/api/schedules" || path.startsWith("/api/schedules/"))
@@ -193,6 +213,9 @@ async function api(req, env, url, user) {
     if (v.errors.length) return json({ ok: false, errors: v.errors }, 500);
     await Q.wipeData(env);
     await I.commit(env, v, { source: "sample", by: user.email });
+    const sc = SAMPLE_SCHEDULE;
+    await env.DB.prepare(`INSERT INTO payday_schedules (account_id, frequency, first_date, employee_cents, employer_cents, notes)
+      SELECT id, ?, ?, ?, ?, 'Made-up sample' FROM accounts WHERE label = ?`).bind(sc.frequency, sc.first_date, sc.employee_cents, sc.employer_cents, sc.account).run();
     return json({ ok: true, accounts: v.accounts.length, snapshots: v.snapshots.length, contributions: v.flows.length });
   }
 

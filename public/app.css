@@ -54,3 +54,26 @@ button.link.edit{color:var(--brand)}
 .pend{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.6rem 0;border-bottom:1px solid var(--line)}
 .pend .main{flex:1 1 12rem;min-width:0}
 .pend input{width:7rem;flex:0 0 auto;min-width:0}
+.chips{display:flex;gap:.35rem;flex-wrap:wrap;margin:.2rem 0 .7rem}
+.chips button{background:var(--bg);color:var(--ink);border:1px solid var(--line);font-weight:600;font-size:.85rem;min-height:2.1rem;padding:.25rem .7rem;border-radius:999px}
+.chips button.on{background:var(--brand);color:var(--card);border-color:var(--brand)}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;margin:.6rem 0}
+.split div{background:var(--bg);border-radius:.6rem;padding:.55rem .65rem}
+.split b{display:block;font-size:1.15rem;font-variant-numeric:tabular-nums}
+.pos{color:#1e7a4e}.neg{color:var(--bad)}
+@media (prefers-color-scheme:dark){.pos{color:#7fd1a4}}
+.chart{width:100%;height:150px;display:block;margin:.5rem 0 .2rem}
+.chart .v{fill:none;stroke:var(--accent);stroke-width:2}
+.chart .c{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3}
+.legend{display:flex;gap:1rem;font-size:.78rem;color:var(--muted)}
+.legend i{display:inline-block;width:14px;height:0;border-top:2px solid var(--accent);vertical-align:middle;margin-right:.3rem}
+.legend i.c{border-top:2px dashed var(--muted)}
+.bars{display:grid;gap:.55rem;margin:.4rem 0}
+.bar .lbl{display:flex;justify-content:space-between;font-size:.85rem;margin-bottom:.15rem}
+.bar .track{position:relative;height:10px;background:var(--bg);border-radius:6px;overflow:visible}
+.bar .fill{height:100%;background:var(--accent);border-radius:6px}
+.bar .mark{position:absolute;top:-3px;width:2px;height:16px;background:var(--ink)}
+.flags{margin:.5rem 0 0;padding-left:1.1rem;color:#8a5a00;font-size:.88rem}
+@media (prefers-color-scheme:dark){.flags{color:#f6d27a}}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+input[type=checkbox]{min-height:auto;min-width:0;width:1.25rem;height:1.25rem;flex:0 0 auto;padding:0}
