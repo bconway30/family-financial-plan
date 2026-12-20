@@ -365,7 +365,8 @@ async function onFile() {
   msg.textContent = "Checking…";
   const { status, data } = await api("/api/import?dry=1", { method: "POST", body: JSON.stringify(payload), raw: true });
   msg.textContent = "";
-  if (status === 422) { out.replaceChildren(...[issueList("Fix these and upload again", data.errors, "err"), issueList("Also noticed", data.warnings)].filter(Boolean)); return; }
+  const skippedNote = payload.skipped && payload.skipped.length ? issueList(`Skipped ${plural(payload.skipped.length, "row")} with nothing to save`, payload.skipped) : null;
+  if (status === 422) { out.replaceChildren(...[issueList("Fix these and upload again", data.errors, "err"), issueList("Also noticed", data.warnings), skippedNote].filter(Boolean)); return; }
   if (status !== 200) { out.replaceChildren(issueList("Upload failed", [{ sheet: "File", msg: data.message || data.error || "HTTP " + status }], "err")); return; }
   pendingImport = payload;
   const s = data.summary;
@@ -387,7 +388,7 @@ async function onFile() {
           (x.unvested_cents ? ` · ${money(x.unvested_cents)} unvested` : "") })),
         el("td", { className: "n", textContent: money(x.value_cents) }))))),
       s.snapshots.length > 60 ? el("p", { className: "sub", textContent: `…and ${s.snapshots.length - 60} more` }) : null) : null,
-    issueList("Check these", data.warnings)].filter(Boolean));
+    issueList("Check these", data.warnings), skippedNote].filter(Boolean));
 }
 
 async function saveImport() {

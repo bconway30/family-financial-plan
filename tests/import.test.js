@@ -155,3 +155,19 @@ test("deleting a person from the People screen works (empty JSON body)", async (
   const { call } = await setup();
   assert.equal((await call("/api/users/viewer%40example.com", { method: "DELETE" })).status, 200);
 });
+
+test("rows with only an account, a dropdown choice or a note are skipped with a notice", () => {
+  const p = toPayload({
+    Holdings: [["Account label", "As-of date", "Fund or security name", "Ticker", "Units / shares", "Vested", "Notes"],
+      ["Demo 401k", "2026-11-30", "Demo Fund", "", 10, "", ""],
+      ["", "", "", "", "", "Yes", ""],
+      ["", "", "", "", "", "", "leftover note"]],
+    Contributions: [["Account label", "Date", "Type", "Amount", "Notes"],
+      ["Demo 401k", "", "", "", ""],
+      ["Demo 401k", "2026-11-15", "Employee", 100, ""]],
+  });
+  assert.equal(p.holdings.length, 1);
+  assert.equal(p.contributions.length, 1);
+  assert.deepEqual(p.skipped.map(s => s.sheet + " " + s.row), ["Holdings 3", "Holdings 4", "Contributions 2"]);
+  assert.ok(!JSON.stringify(p).includes("skipped"));     // never sent to the server
+});

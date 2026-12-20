@@ -5,7 +5,7 @@ export const TSP_FUNDS = ["L Income", "L 2030", "L 2035", "L 2040", "L 2045", "L
   "G Fund", "F Fund", "C Fund", "S Fund", "I Fund"];
 // Fallback proxies for holdings with no feed of their own (matched on name). Values between uploads are estimates.
 export const DEFAULT_PROXIES = [
-  [/t\.? ?rowe.*retirement 2050|retirement 2050 trust/i, "TRRMX"],
+  [/(t\.? ?rowe|\btrp\b).*retirement 2050|retirement 2050 trust/i, "TRRMX"],
 ];
 const FEED_RE = /^(?:[A-Z0-9][A-Z0-9.\-]{0,11}|TSP:[A-Za-z0-9 ]{3,12}|NY529:\d{4,9}|VA529:[a-z0-9\-]{3,30})$/;
 export const validFeed = s => s === null || s === "" || FEED_RE.test(s);
@@ -17,7 +17,7 @@ export function autoFeed(sec, provider, nyFunds = []) {
   if (sec.ticker) return { feed: sec.ticker, note: "Tiingo" };
   const p = String(provider || "").toLowerCase(), name = String(sec.name || "");
   if (/thrift savings|\btsp\b/.test(p)) {
-    const m = name.match(/^\s*(L\s*(?:Income|20\d\d)|[GFCSI])\s*Fund?/i);
+    const m = name.match(/^\s*(L\s*(?:Income|20\d\d)|[GFCSI])(?:\s*Fund)?\b/i);
     if (m) {
       const key = m[1].replace(/\s+/g, " ").trim();
       const col = /^L/i.test(key) ? "L " + key.slice(1).trim().replace(/^income$/i, "Income") : key.toUpperCase() + " Fund";
