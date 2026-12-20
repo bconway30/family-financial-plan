@@ -71,7 +71,8 @@ export async function run({ q, sources, today, from, log = console.log }) {
     // 1. Feeds for securities that have none yet.
     const secs = await q(`SELECT s.id, s.name, s.ticker, s.feed_symbol, s.proxy_ticker,
         (SELECT a.provider FROM holdings h JOIN snapshots sn ON sn.id = h.snapshot_id JOIN accounts a ON a.id = sn.account_id
-         WHERE h.security_id = s.id LIMIT 1) AS provider FROM securities s`);
+         WHERE h.security_id = s.id LIMIT 1) AS provider FROM securities s
+        WHERE EXISTS (SELECT 1 FROM holdings h WHERE h.security_id = s.id)`);   // replaced entries no longer held are left alone
     const ny = secs.some(s => !s.feed_symbol && /new york|\bny\b|nysaves/i.test(s.provider || "")) ? await sources.nyFunds() : [];
     for (const s of secs) {
       if (!s.feed_symbol) {

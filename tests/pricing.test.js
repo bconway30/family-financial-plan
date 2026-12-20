@@ -13,6 +13,10 @@ test("feeds are matched from ticker, TSP fund name, NY fund list and Virginia po
   assert.equal(P.autoFeed({ name: "C Fund" }, "Thrift Savings Plan").feed, "TSP:C Fund");
   assert.equal(P.autoFeed({ name: "L 2050 Fund" }, "Thrift Savings Plan").feed, "TSP:L 2050");
   assert.equal(P.autoFeed({ name: "L Income Fund" }, "Thrift Savings Plan").feed, "TSP:L Income");
+  assert.equal(P.autoFeed({ name: "L 2050" }, "Thrift Savings Plan").feed, "TSP:L 2050");
+  assert.equal(P.autoFeed({ name: "C Fund (Common Stock)" }, "Thrift Savings Plan").feed, "TSP:C Fund");
+  assert.equal(P.autoFeed({ name: "Cash" }, "Thrift Savings Plan").feed, null);
+  assert.equal(P.defaultProxy("TRP retirement 2050 TR-E"), "TRRMX");
   const ny = [{ fundId: 1003045, fundName: "Target Enrollment 2026 Portfolio" }, { fundId: 1003050, fundName: "Target Enrollment 2034/2035 Portfolio" }];
   assert.equal(P.autoFeed({ name: "Target Enrollment 2034/2035 Portfolio" }, "NY 529 (NYSaves)", ny).feed, "NY529:1003050");
   assert.equal(P.autoFeed({ name: "Target Enrollment 2036 Portfolio" }, "Virginia 529 (Invest529)").feed, "VA529:2036");

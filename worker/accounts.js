@@ -86,7 +86,8 @@ export async function pricing(env) {
            s.region_other, s.china_pct, s.employer_stock, s.profile_source, s.profile_as_of,
            (SELECT h.interest_rate FROM holdings h JOIN snapshots sn ON sn.id = h.snapshot_id WHERE h.security_id = s.id
             ORDER BY sn.as_of DESC LIMIT 1) AS interest_rate
-    FROM securities s ORDER BY s.feed_symbol IS NULL DESC, s.name`).all()).results;
+    FROM securities s WHERE EXISTS (SELECT 1 FROM holdings h WHERE h.security_id = s.id)
+    ORDER BY s.feed_symbol IS NULL DESC, s.name`).all()).results;
   return { runs, securities };
 }
 

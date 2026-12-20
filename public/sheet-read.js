@@ -109,6 +109,8 @@ const COLUMNS = {
   contributions: { accountlabel: "account", date: "date", type: "type", amount: "amount", notes: "notes" },
 };
 const DATE_FIELDS = new Set(["as_of", "maturity", "date"]);
+// A row needs one of these to count; a row with only an account, a dropdown choice or a note is skipped with a notice.
+const SUBSTANCE = { accounts: ["label"], holdings: ["name", "ticker", "units", "unit_value"], contributions: ["date", "amount"] };
 const REQUIRED = { accounts: ["label", "owner"], holdings: ["account", "as_of", "name"], contributions: ["account", "date", "amount"] };
 
 // Excel serial day (1900 system) or a text date -> YYYY-MM-DD; anything else is passed through for the server to reject.
@@ -134,7 +136,7 @@ function sheetKind(name, header) {
 }
 
 export function toPayload(sheets) {
-  const out = { accounts: [], holdings: [], contributions: [] }, found = [];
+  const out = { accounts: [], holdings: [], contributions: [] }, found = [], skipped = [];
   for (const [name, rows] of Object.entries(sheets)) {
     const header = rows[0] || [];
     const kind = sheetKind(name, header);
@@ -156,10 +158,13 @@ export function toPayload(sheets) {
         o[f] = v;
         if (f !== "market_value") any = true;       // a row with only the formula's result is empty
       });
-      if (any) out[kind].push(o);
+      if (!any) continue;
+      if (SUBSTANCE[kind].some(f => f in o)) out[kind].push(o);
+      else skipped.push({ sheet: name, row: r + 1, msg: "skipped: no " + (kind === "contributions" ? "date or amount" : kind === "holdings" ? "fund name, ticker or units" : "account label") });
     }
   }
   if (!found.length) throw new Error("No Accounts, Holdings or Contributions sheet found. Use the upload template's column headings.");
+  Object.defineProperty(out, "skipped", { value: skipped, enumerable: false });   // shown in the app, never sent
   return out;
 }
 
