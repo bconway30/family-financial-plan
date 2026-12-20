@@ -363,15 +363,25 @@ async function onFile() {
   let payload;
   try { payload = await readFile(file); } catch (e) { msg.textContent = ""; out.replaceChildren(issueList("Couldn't read the file", [{ sheet: "File", msg: e.message }], "err")); return; }
   msg.textContent = "Checking…";
+  const profiles = payload.profiles || []; delete payload.profiles;
+  if (profiles.length) {
+    out.append(await profileCard(profiles));
+    if (!payload.accounts.length && !payload.holdings.length && !payload.contributions.length) {
+      msg.textContent = "";
+      if (payload.skipped && payload.skipped.length) out.append(issueList(`Skipped ${plural(payload.skipped.length, "row")} with nothing to save`, payload.skipped));
+      return;
+    }
+  }
   const { status, data } = await api("/api/import?dry=1", { method: "POST", body: JSON.stringify(payload), raw: true });
   msg.textContent = "";
   const skippedNote = payload.skipped && payload.skipped.length ? issueList(`Skipped ${plural(payload.skipped.length, "row")} with nothing to save`, payload.skipped) : null;
-  if (status === 422) { out.replaceChildren(...[issueList("Fix these and upload again", data.errors, "err"), issueList("Also noticed", data.warnings), skippedNote].filter(Boolean)); return; }
-  if (status !== 200) { out.replaceChildren(issueList("Upload failed", [{ sheet: "File", msg: data.message || data.error || "HTTP " + status }], "err")); return; }
+  const keep = [...out.children];
+  if (status === 422) { out.replaceChildren(...keep, ...[issueList("Fix these and upload again", data.errors, "err"), issueList("Also noticed", data.warnings), skippedNote].filter(Boolean)); return; }
+  if (status !== 200) { out.replaceChildren(...keep, issueList("Upload failed", [{ sheet: "File", msg: data.message || data.error || "HTTP " + status }], "err")); return; }
   pendingImport = payload;
   const s = data.summary;
   const replaced = s.snapshots.filter(x => x.replaces).length;
-  out.replaceChildren(...[
+  out.replaceChildren(...keep, ...[
     el("div", { className: "card" }, el("h2", { textContent: "Ready to save" }),
       el("ul", { className: "plain" },
         el("li", { textContent: `${s.accounts.new.length} new account(s)` + (s.accounts.updated ? `, ${s.accounts.updated} updated` : "") }),
@@ -389,6 +399,27 @@ async function onFile() {
         el("td", { className: "n", textContent: money(x.value_cents) }))))),
       s.snapshots.length > 60 ? el("p", { className: "sub", textContent: `…and ${s.snapshots.length - 60} more` }) : null) : null,
     issueList("Check these", data.warnings), skippedNote].filter(Boolean));
+}
+
+// The Profiles sheet is checked and saved on its own, with its own button.
+async function profileCard(profiles) {
+  const box = el("div", { className: "card" });
+  const { status, data } = await api("/api/profiles?dry=1", { method: "POST", body: JSON.stringify({ profiles }), raw: true });
+  const head = el("h2", { textContent: "Fund profiles" });
+  if (status !== 200 && status !== 422) { box.append(head, el("p", { className: "err", textContent: data.message || data.error || "HTTP " + status })); return box; }
+  const list = el("ul", { className: "plain" }, data.matched.map(m => el("li", { textContent: `${m.name} → ${m.holdings.join(", ")}` })));
+  box.append(head, el("p", { className: "sub", textContent: `${plural(data.matched.length, "profile")} match your holdings.` }), list);
+  if (data.errors.length) { box.append(issueList("Fix these and upload again", data.errors, "err")); }
+  else if (data.matched.length) {
+    const m = el("p", { className: "msg", role: "status" });
+    box.append(el("button", { type: "button", textContent: "Save profiles", onclick: async e => {
+      e.target.disabled = true;
+      const r = await api("/api/profiles", { method: "POST", body: JSON.stringify({ profiles }), raw: true });
+      m.textContent = r.status === 200 ? `Saved ${plural(r.data.saved, "fund")}. The mix cards use them right away.` : (r.data.message || "Not saved.");
+    } }), m);
+  }
+  if (data.unmatched.length) box.append(issueList("Not matched", data.unmatched));
+  return box;
 }
 
 async function saveImport() {

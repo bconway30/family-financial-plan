@@ -79,3 +79,28 @@ test("API: Retirement mix comes with its target; profile edits are validated; vi
   const after = (await call("/api/mix?scope=" + encodeURIComponent("goal:Retirement"))).data;
   assert.ok(after.mix.stocks > ret.mix.stocks);
 });
+
+test("API: a Profiles sheet saves many profiles at once, matched by ticker or name; bad rows block the save", async () => {
+  const access = await makeAccess(), env = makeEnv();
+  await env.DB.prepare("INSERT INTO users (email, role) VALUES ('viewer@example.com', 'viewer')").run();
+  await commit(env, validate(samplePayload(), [], "2026-12-31"), { source: "sample", by: "test" });
+  const SITE = "https://x.example.workers.dev";
+  const call = async (path, { as = ADMIN, body } = {}) => {
+    const h = { "cf-access-jwt-assertion": await access.sign({ email: as }), "content-type": "application/json", origin: SITE };
+    const r = await handle(new Request(SITE + path, { method: "POST", headers: h, body: JSON.stringify(body) }), env, { fetcher: access.fetcher });
+    return { status: r.status, data: await r.json() };
+  };
+  const good = { _row: 2, name: "Schwab S&P 500", ticker: "swppx", stocks_pct: 100, bonds_pct: 0, cash_pct: 0, region_us: 100, region_europe: 0,
+    region_dev_apac: 0, region_em_asia: 0, region_other: 0, china_pct: 0, profile_source: "Fact sheet", profile_as_of: "2026-11-30", employer_stock: "No" };
+  const stranger = { _row: 3, name: "Not held fund", stocks_pct: 100, bonds_pct: 0, cash_pct: 0 };
+  const dry = await call("/api/profiles?dry=1", { body: { profiles: [good, stranger] } });
+  assert.equal(dry.status, 200); assert.equal(dry.data.matched.length, 1); assert.equal(dry.data.unmatched.length, 1); assert.equal(dry.data.saved, 0);
+  assert.equal(env.DB.raw.prepare("SELECT stocks_pct FROM securities WHERE ticker = 'SWPPX'").get().stocks_pct, null, "dry run saves nothing");
+  const bad = await call("/api/profiles", { body: { profiles: [good, { ...good, _row: 4, bonds_pct: 10 }] } });
+  assert.equal(bad.status, 422); assert.equal(bad.data.saved, 0);
+  assert.equal((await call("/api/profiles", { as: "viewer@example.com", body: { profiles: [good] } })).status, 403);
+  const ok = await call("/api/profiles", { body: { profiles: [good] } });
+  assert.equal(ok.status, 200); assert.ok(ok.data.saved >= 1);
+  const s = env.DB.raw.prepare("SELECT stocks_pct, region_us, employer_stock, profile_source, profile_as_of FROM securities WHERE ticker = 'SWPPX'").get();
+  assert.deepEqual({ ...s }, { stocks_pct: 100, region_us: 100, employer_stock: 0, profile_source: "Fact sheet", profile_as_of: "2026-11-30" });
+});

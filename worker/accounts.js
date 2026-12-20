@@ -154,6 +154,30 @@ export function checkProfile(b) {
   p.employer_stock = b.employer_stock ? 1 : 0;
   return { p };
 }
+// Profiles sheet: match each row to held funds by ticker, else by exact name; check it; save when commit is true.
+const keyName = s => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+export async function importProfiles(env, rows, commit, today) {
+  const errors = [], matched = [], unmatched = [];
+  if (!Array.isArray(rows) || rows.length > 300) return { errors: [{ sheet: "Profiles", msg: "Expected up to 300 profile rows." }], matched, unmatched };
+  const held = (await env.DB.prepare(`SELECT id, name, ticker FROM securities s WHERE EXISTS (SELECT 1 FROM holdings h WHERE h.security_id = s.id)`).all()).results;
+  const updates = [];
+  for (const r of rows) {
+    const row = r._row, t = String(r.ticker || "").trim().toUpperCase(), n = keyName(r.name);
+    const hits = held.filter(h => (t && String(h.ticker || "").toUpperCase() === t) || (n && keyName(h.name) === n));
+    if (!hits.length) { unmatched.push({ sheet: "Profiles", row, msg: `"${r.name || r.ticker}" isn't one of your holdings; skipped.` }); continue; }
+    const c = checkProfile({ ...r, employer_stock: /^(y|yes|true|1|x)$/i.test(String(r.employer_stock ?? "").trim()) });
+    if (c.error) { errors.push({ sheet: "Profiles", row, msg: c.error }); continue; }
+    if (c.p.stocks_pct === null) { errors.push({ sheet: "Profiles", row, msg: "Stocks % is empty." }); continue; }
+    const src = String(r.profile_source || "Upload").slice(0, 160);
+    const asOf = /^\d{4}-\d{2}-\d{2}$/.test(String(r.profile_as_of || "")) ? r.profile_as_of : today;
+    for (const h of hits) updates.push({ id: h.id, p: c.p, src, asOf });
+    matched.push({ row, name: r.name || r.ticker, holdings: hits.map(h => h.name) });
+  }
+  if (commit && !errors.length && updates.length)
+    await env.DB.batch(updates.map(u => env.DB.prepare(`UPDATE securities SET ${PROFILE_FIELDS.map(f => f + " = ?").join(", ")}, employer_stock = ?,
+        profile_source = ?, profile_as_of = ? WHERE id = ?`).bind(...PROFILE_FIELDS.map(f => u.p[f]), u.p.employer_stock, u.src, u.asOf, u.id)));
+  return { errors, matched, unmatched, saved: commit && !errors.length ? updates.length : 0 };
+}
 export async function setProfile(env, id, p) {
   const r = await env.DB.prepare(`UPDATE securities SET ${PROFILE_FIELDS.map(f => f + " = ?").join(", ")}, employer_stock = ?,
       profile_source = 'Entered by hand', profile_as_of = ? WHERE id = ?`)

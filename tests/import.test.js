@@ -171,3 +171,12 @@ test("rows with only an account, a dropdown choice or a note are skipped with a 
   assert.deepEqual(p.skipped.map(s => s.sheet + " " + s.row), ["Holdings 3", "Holdings 4", "Contributions 2"]);
   assert.ok(!JSON.stringify(p).includes("skipped"));     // never sent to the server
 });
+
+test("a Profiles sheet is read with its % headings", () => {
+  const p = toPayload({ Profiles: [["Fund or security name", "Ticker", "Stocks %", "Bonds %", "Cash %", "US %", "Europe %", "Developed Asia-Pacific %",
+    "Emerging Asia %", "Other %", "…of which China %", "Employer stock", "Source", "As of"],
+    ["Demo Fund", "DEMO", 60, 40, 0, 100, 0, 0, 0, 0, 0, "No", "Demo fact sheet", "2026-11-30"], ["", "", "", "", "", "", "", "", "", "", "", "No", "", ""]] });
+  assert.equal(p.profiles.length, 1);
+  assert.equal(p.profiles[0].china_pct, 0); assert.equal(p.profiles[0].region_dev_apac, 0); assert.equal(p.profiles[0].profile_as_of, "2026-11-30");
+  assert.equal(p.skipped.length, 1);
+});
