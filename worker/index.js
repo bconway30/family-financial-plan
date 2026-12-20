@@ -7,6 +7,7 @@
 //              PUT /api/securities/<id>        admin or editor (set price feed / proxy by hand)
 //              GET /api/mix?scope=all|goal:<g>  any signed-in user (mix vs target, regions, concentration)
 //              PUT /api/securities/<id>/profile admin or editor (a fund's stocks/bonds/cash and regions)
+//              POST /api/profiles[?dry=1]      admin or editor (many profiles from an upload's Profiles sheet)
 //              GET /api/performance?period=&scope=  any signed-in user (stored by the nightly job)
 //              GET /api/contributions          any signed-in user (estimates to confirm, recent, payday schedules)
 //              POST /api/contributions         admin or editor (add a contribution; confirmed)
@@ -127,6 +128,13 @@ async function api(req, env, url, user) {
     const scope = url.searchParams.get("scope") || "all";
     if (!/^(all|goal:[\w ()\-]{1,40})$/.test(scope)) return json({ error: "bad_scope" }, 400);
     return json(await Q.mixView(env, scope));
+  }
+  if (path === "/api/profiles" && method === "POST") {
+    if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
+    const body = await readJson(req, MAX_IMPORT);
+    if (!body) return json({ error: "bad_request", message: "The file was too large or couldn't be read." }, 400);
+    const r = await Q.importProfiles(env, body.profiles, url.searchParams.get("dry") !== "1", new Date().toISOString().slice(0, 10));
+    return json({ ok: !r.errors.length, ...r }, r.errors.length ? 422 : 200);
   }
   m = path.match(/^\/api\/securities\/(\d{1,9})\/profile$/);
   if (m && method === "PUT") {
