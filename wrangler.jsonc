@@ -21,7 +21,7 @@
       "name": "family-financial-plan-preview",
       "workers_dev": true,
       "preview_urls": false,
-      "d1_databases": [{ "binding": "DB", "database_name": "ffp-db-preview", "database_id": "883c136c-cc9b-4dbf-92d7-60227cf4162d", "migrations_dir": "migrations" }],
+      "d1_databases": [{ "binding": "DB", "database_name": "ffp-db-preview", "database_id": "36a83204-af6b-46a5-bb3f-9550ff18e6cf", "migrations_dir": "migrations" }],
       "vars": { "ENV_NAME": "preview" }
     }
   }
