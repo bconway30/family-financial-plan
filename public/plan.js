@@ -84,10 +84,11 @@ export function retirement(inp, s) {
   const cases = {};
   for (const c of CASES) {
     const proj = grow(n(inp.balance), contrib, inp.year, retire, rate(c));
-    cases[c] = { projected: proj, funded: need > 0 ? proj / need : 1, contrib_needed: contribFor(n(inp.balance), need, inp.year, retire, rate(c)) };
+    cases[c] = { projected: proj, funded: need > 0 ? proj / need : 1, contrib_needed: contribFor(n(inp.balance), need, inp.year, retire, rate(c)),
+      from_balance: grow(n(inp.balance), 0, inp.year, retire, rate(c)), from_contrib: grow(0, contrib, inp.year, retire, rate(c)) };
   }
   return { retire, spend: n(R.spend), tax_rate: t, eff_tax: effTax, rent_year: rentYear, rent, ss_full: ssFull, ss_at_retire: ssAtRetire,
-    income_after_tax: afterTax(ssFull), gap_after_tax: gapAfterTax, draw, bridge, ss_bridge: ssBridge, health_year: healthYear, health_bridge: healthBridge, withdrawal_rate: wr, need, contrib, cases };
+    years: Math.max(0, retire - inp.year), income_after_tax: afterTax(ssFull), gap_after_tax: gapAfterTax, draw, bridge, ss_bridge: ssBridge, health_year: healthYear, health_bridge: healthBridge, withdrawal_rate: wr, need, contrib, cases };
 }
 
 /** College for one child. inp: { balance, contrib (per year, current pace), year }. c: college settings; child: { code, start }. */
