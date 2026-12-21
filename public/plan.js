@@ -3,7 +3,8 @@
 
 export const DEFAULTS = {
   retirement: { spend: 100000, retire_year: 2051, tax_rate: 15, withdrawal_rate: 4, contrib: null, include_general: true,
-    stock_real: 5, bond_real: 2, spread: 2 },
+    stock_real: 5, bond_real: 2, spread: 2,
+    health_pre65: 18000, health_medicare: 7000, health_growth: 2, you_medicare: null, spouse_medicare: null },
   rental: { rent_monthly: null, mgmt_pct: 8, upkeep_pct: 5, pi_monthly: null, escrow_monthly: null, payoff: null,
     balance: null, value: null, count_pct: 100 },
   social_security: { you: null, you_start: null, spouse: null, spouse_start: null, include: true },
@@ -61,12 +62,20 @@ export function retirement(inp, s) {
   const ssFull = ss.reduce((x, p) => x + p.amount, 0);
   // Income in after-tax terms: rent taxed at the rate; 85% of Social Security taxed at most.
   const afterTax = (ssAmt) => ssAmt * (1 - 0.85 * t) + rentYear * (1 - t);
-  const gapAfterTax = Math.max(0, n(R.spend) - afterTax(ssFull));
+  // Healthcare, per person, growing faster than inflation by health_growth: Medicare-era costs every year from retirement,
+  // and before 65 the higher marketplace cost instead (counted as a bridge, like Social Security's late start).
+  const hg = y => Math.pow(1 + n(R.health_growth) / 100, y - inp.year);
+  const people = [R.you_medicare, R.spouse_medicare].map(y => n(y, retire));
+  const healthYear = people.length * n(R.health_medicare) * hg(retire);
+  const gapAfterTax = Math.max(0, n(R.spend) + healthYear - afterTax(ssFull));
   const effTax = t * n(inp.pretax_share);                     // only pre-tax money is taxed when withdrawn
   const draw = gapAfterTax / (1 - effTax);                     // yearly withdrawal from savings, before tax
   const wr = n(R.withdrawal_rate, 4) / 100;
   // Years before Social Security starts are paid from savings too ("bridge").
-  const bridge = ss.reduce((x, p) => x + (p.start > retire ? p.amount * (1 - 0.85 * t) / (1 - effTax) * (p.start - retire) : 0), 0);
+  const ssBridge = ss.reduce((x, p) => x + (p.start > retire ? p.amount * (1 - 0.85 * t) / (1 - effTax) * (p.start - retire) : 0), 0);
+  let healthBridge = 0;
+  for (const m of people) for (let y = retire; y < m; y++) healthBridge += Math.max(0, n(R.health_pre65) - n(R.health_medicare)) * hg(y) / (1 - effTax);
+  const bridge = ssBridge + healthBridge;
   const need = draw / wr + bridge;
   const contrib = R.contrib !== null && R.contrib !== undefined && R.contrib !== "" ? n(R.contrib) : n(inp.contrib);
   const rate = c => y => { const k = glide(inp.target, y), sp = n(R.spread, 2);
@@ -78,7 +87,7 @@ export function retirement(inp, s) {
     cases[c] = { projected: proj, funded: need > 0 ? proj / need : 1, contrib_needed: contribFor(n(inp.balance), need, inp.year, retire, rate(c)) };
   }
   return { retire, spend: n(R.spend), tax_rate: t, eff_tax: effTax, rent_year: rentYear, rent, ss_full: ssFull, ss_at_retire: ssAtRetire,
-    income_after_tax: afterTax(ssFull), gap_after_tax: gapAfterTax, draw, bridge, withdrawal_rate: wr, need, contrib, cases };
+    income_after_tax: afterTax(ssFull), gap_after_tax: gapAfterTax, draw, bridge, ss_bridge: ssBridge, health_year: healthYear, health_bridge: healthBridge, withdrawal_rate: wr, need, contrib, cases };
 }
 
 /** College for one child. inp: { balance, contrib (per year, current pace), year }. c: college settings; child: { code, start }. */
