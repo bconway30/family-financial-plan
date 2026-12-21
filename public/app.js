@@ -586,7 +586,7 @@ function retirementCard(G) {
       el("h3", { textContent: "What you'll have in " + r.retire + " (base case)" }),
       el("table", { className: "t" }, el("tbody", {},
         line(`Today's ${dollars0(G.retirement.balance)} (${G.retirement.goals.join(" + ")}), grown`, dollars0(b.from_balance)),
-        line(`${dollars0(r.contrib)} a year × ${r.years} years = ${dollars0(r.contrib * r.years)} added, grown`, dollars0(b.from_contrib)),
+        line(`${dollars0(r.contrib)} a year (${G.work.contrib !== null && G.work.contrib !== undefined && G.work.contrib !== "" ? (G.work.contrib === G.settings.retirement.contrib ? "from your settings" : "slider") : "from payday schedules and recent deposits"}) × ${r.years} years = ${dollars0(r.contrib * r.years)} added, grown`, dollars0(b.from_contrib)),
         line("Projected total", dollars0(b.projected), "strong"),
         line(b.projected >= r.need ? "Cushion over what's needed" : "Shortfall", signedDollars(b.projected - r.need), "strong"),
         line("Yearly saving that would just reach the need", b.contrib_needed > 0 ? dollars0(b.contrib_needed) : "$0 — already there"))),
