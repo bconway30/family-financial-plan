@@ -56,7 +56,8 @@ const MONTH = v => v === null || v === "" || v === undefined ? null : (/^20\d\d-
 const BOOL = v => v === true || v === false ? v : undefined;
 const RULES = {
   retirement: { spend: NUM(0, 2e6), retire_year: NUM(2026, 2080), tax_rate: NUM(0, 60), withdrawal_rate: NUM(1, 10), contrib: NUM(0, 1e6),
-    include_general: BOOL, stock_real: NUM(-5, 15), bond_real: NUM(-5, 10), spread: NUM(0, 6) },
+    include_general: BOOL, stock_real: NUM(-5, 15), bond_real: NUM(-5, 10), spread: NUM(0, 6),
+    health_pre65: NUM(0, 1e5), health_medicare: NUM(0, 1e5), health_growth: NUM(-2, 8), you_medicare: NUM(2026, 2100), spouse_medicare: NUM(2026, 2100) },
   rental: { rent_monthly: NUM(0, 1e5), mgmt_pct: NUM(0, 50), upkeep_pct: NUM(0, 50), pi_monthly: NUM(0, 1e5), escrow_monthly: NUM(0, 1e5),
     payoff: MONTH, balance: NUM(0, 1e8), value: NUM(0, 1e8), count_pct: NUM(0, 100) },
   social_security: { you: NUM(0, 2e5), you_start: NUM(2026, 2100), spouse: NUM(0, 2e5), spouse_start: NUM(2026, 2100), include: BOOL },
@@ -66,7 +67,8 @@ const LABEL = { spend: "Spending", retire_year: "Retirement year", tax_rate: "Ta
   rent_monthly: "Rent", mgmt_pct: "Management fee", upkeep_pct: "Repairs and vacancy", pi_monthly: "Principal and interest", escrow_monthly: "Taxes and insurance",
   payoff: "Payoff month (YYYY-MM)", balance: "Mortgage balance", value: "Property value", count_pct: "Share of rent counted",
   you: "Your Social Security", you_start: "Your start year", spouse: "Spouse's Social Security", spouse_start: "Spouse's start year",
-  cost: "Yearly cost", growth_real: "Cost growth", years: "Years", return_real: "529 return", spread: "Low/high spread" };
+  health_pre65: "Health cost before 65", health_medicare: "Health cost on Medicare", health_growth: "Health cost growth",
+  you_medicare: "Your Medicare year", spouse_medicare: "Spouse's Medicare year", cost: "Yearly cost", growth_real: "Cost growth", years: "Years", return_real: "529 return", spread: "Low/high spread" };
 
 export function checkSettings(section, body) {
   const rules = RULES[section];

@@ -26,7 +26,7 @@ test("rental: management and upkeep come off rent; the mortgage only until payof
 });
 
 test("retirement: income offsets spending, pre-tax money is grossed up, Social Security gaps are bridged", () => {
-  const s = P.merged({ retirement: { spend: 100000, retire_year: 2051, tax_rate: 20, withdrawal_rate: 4, contrib: 0, stock_real: 0, bond_real: 0, spread: 0 },
+  const s = P.merged({ retirement: { spend: 100000, retire_year: 2051, tax_rate: 20, withdrawal_rate: 4, contrib: 0, stock_real: 0, bond_real: 0, spread: 0, health_pre65: 0, health_medicare: 0 },
     rental: { rent_monthly: 1000, mgmt_pct: 0, upkeep_pct: 0, pi_monthly: 500, escrow_monthly: 0, payoff: "2040-01" },
     social_security: { you: 20000, you_start: 2053, spouse: 0, spouse_start: 2051 } });
   const r = P.retirement({ balance: 1000000, pretax_share: 0.5, contrib: 0, year: 2026, target: null }, s);
@@ -39,6 +39,16 @@ test("retirement: income offsets spending, pre-tax money is grossed up, Social S
   near(r.cases.base.projected, 1000000);
   const off = P.retirement({ balance: 0, pretax_share: 0, contrib: 0, year: 2026, target: null }, P.merged({ social_security: { you: 50000, include: false } }));
   assert.equal(off.ss_full, 0);
+});
+
+test("retirement: Medicare-era health costs add to spending; marketplace years before 65 are bridged", () => {
+  const base = { spend: 50000, retire_year: 2030, tax_rate: 0, withdrawal_rate: 5, contrib: 0, stock_real: 0, bond_real: 0, spread: 0, health_growth: 0 };
+  const r = P.retirement({ balance: 0, pretax_share: 0, contrib: 0, year: 2026, target: null },
+    P.merged({ retirement: { ...base, health_pre65: 15000, health_medicare: 5000, you_medicare: 2030, spouse_medicare: 2032 } }));
+  near(r.health_year, 10000); near(r.gap_after_tax, 60000); near(r.health_bridge, 2 * 10000); near(r.need, 60000 / 0.05 + 20000);
+  const g = P.retirement({ balance: 0, pretax_share: 0, contrib: 0, year: 2026, target: null },
+    P.merged({ retirement: { ...base, health_pre65: 0, health_medicare: 5000, health_growth: 10 } }));
+  near(g.health_year, 2 * 5000 * Math.pow(1.1, 4));
 });
 
 test("college: need is four years of growing cost; scenarios line up", () => {
