@@ -8,6 +8,9 @@
 //              GET /api/mix?scope=all|goal:<g>  any signed-in user (mix vs target, regions, concentration)
 //              PUT /api/securities/<id>/profile admin or editor (a fund's stocks/bonds/cash and regions)
 //              POST /api/profiles[?dry=1]      admin or editor (many profiles from an upload's Profiles sheet)
+//              GET /api/goals                  inputs for the Goals tab (balances, contributions, settings, scenarios)
+//              PUT /api/goals/<section>        admin or editor (retirement, rental, social_security, college settings)
+//              POST /api/scenarios, DELETE /api/scenarios/<id>  admin or editor (saved retirement scenarios)
 //              GET /api/performance?period=&scope=  any signed-in user (stored by the nightly job)
 //              GET /api/contributions          any signed-in user (estimates to confirm, recent, payday schedules)
 //              POST /api/contributions         admin or editor (add a contribution; confirmed)
@@ -20,8 +23,9 @@
 import { verifyAccessJwt, tokenFrom } from "./access.js";
 import * as U from "./users.js";
 import * as I from "./importer.js";
+import * as G from "./goals.js";
 import * as Q from "./accounts.js";
-import { samplePayload, SAMPLE_SCHEDULE } from "./sample.js";
+import { samplePayload, SAMPLE_SCHEDULE, SAMPLE_PLAN } from "./sample.js";
 import { validFeed } from "./pricing.js";
 import * as S from "./schedules.js";
 
@@ -129,6 +133,29 @@ async function api(req, env, url, user) {
     if (!/^(all|goal:[\w ()\-]{1,40})$/.test(scope)) return json({ error: "bad_scope" }, 400);
     return json(await Q.mixView(env, scope));
   }
+  if (path === "/api/goals" && method === "GET") return json(await G.goalsData(env));
+  m = path.match(/^\/api\/goals\/(retirement|rental|social_security|college)$/);
+  if (m && method === "PUT") {
+    if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
+    const c = G.checkSettings(m[1], (await readJson(req)) || {});
+    if (c.error) return json({ error: "invalid", message: c.error }, 400);
+    return json({ ok: true, data: await G.saveSettings(env, m[1], c.data) });
+  }
+  if (path === "/api/scenarios" && method === "POST") {
+    if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
+    const c = G.checkScenario((await readJson(req)) || {});
+    if (c.error) return json({ error: "invalid", message: c.error }, 400);
+    const n = (await env.DB.prepare("SELECT COUNT(*) AS n FROM scenarios").first()).n;
+    if (n >= 20) return json({ error: "invalid", message: "Up to 20 saved scenarios; delete one first." }, 400);
+    await env.DB.prepare("INSERT INTO scenarios (name, data, created_by) VALUES (?, ?, ?)").bind(c.name, JSON.stringify(c.data), user.email).run();
+    return json({ ok: true });
+  }
+  m = path.match(/^\/api\/scenarios\/(\d{1,9})$/);
+  if (m && method === "DELETE") {
+    if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
+    const r = await env.DB.prepare("DELETE FROM scenarios WHERE id = ?").bind(Number(m[1])).run();
+    return r.meta && r.meta.changes ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  }
   if (path === "/api/profiles" && method === "POST") {
     if (!U.canEdit(user.role)) return json({ error: "forbidden" }, 403);
     const body = await readJson(req, MAX_IMPORT);
@@ -224,6 +251,7 @@ async function api(req, env, url, user) {
     const sc = SAMPLE_SCHEDULE;
     await env.DB.prepare(`INSERT INTO payday_schedules (account_id, frequency, first_date, employee_cents, employer_cents, notes)
       SELECT id, ?, ?, ?, ?, 'Made-up sample' FROM accounts WHERE label = ?`).bind(sc.frequency, sc.first_date, sc.employee_cents, sc.employer_cents, sc.account).run();
+    for (const [section, data] of Object.entries(SAMPLE_PLAN)) await G.saveSettings(env, section, data);
     return json({ ok: true, accounts: v.accounts.length, snapshots: v.snapshots.length, contributions: v.flows.length });
   }
 

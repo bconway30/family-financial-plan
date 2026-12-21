@@ -111,3 +111,9 @@ export function samplePayload() {
 // A payday schedule so estimates appear after the latest upload.
 export const SAMPLE_SCHEDULE = { account: "Brendan T. Rowe Price 401(k)", frequency: "Every 2 weeks", first_date: "2026-10-02",
   employee_cents: 90000, employer_cents: 45000 };
+
+// Made-up planning inputs for the preview site's Goals tab.
+export const SAMPLE_PLAN = {
+  rental: { rent_monthly: 2500, mgmt_pct: 8, upkeep_pct: 5, pi_monthly: 1600, escrow_monthly: 450, payoff: "2048-06", balance: 240000, value: 420000 },
+  social_security: { you: 30000, you_start: 2053, spouse: 22000, spouse_start: 2055 },
+};

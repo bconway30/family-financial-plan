@@ -77,3 +77,13 @@ button.link.edit{color:var(--brand)}
 @media (prefers-color-scheme:dark){.flags{color:#f6d27a}}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
 input[type=checkbox]{min-height:auto;min-width:0;width:1.25rem;height:1.25rem;flex:0 0 auto;padding:0}
+
+.big{font-size:1.4rem;font-weight:700;margin:.2rem 0}
+.bar .fill.ok{background:var(--brand)}.bar .fill.warn{background:#c8742c}
+.slider{display:grid;gap:.15rem;font-size:.85rem;color:var(--muted)}
+.slider .lbl{display:flex;justify-content:space-between}.slider .lbl span{color:var(--ink);font-weight:600}
+.slider input{width:100%}
+tr.strong td{font-weight:700}
+details.card summary{font-weight:700;cursor:pointer}
+h3.section{font-size:.95rem;margin:1.2rem 0 .5rem}
+.card h3{font-size:.9rem;margin:1rem 0 .4rem}
