@@ -1,5 +1,6 @@
 // App shell: hash routes (#dashboard #accounts #account/<id> #upload #goals #more), data from /api.
 import { readFile } from "./sheet-read.js";
+import * as Plan from "./plan.js";
 
 const $ = s => document.querySelector(s);
 const TABS = { dashboard: "Dashboard", accounts: "Accounts", goals: "Goals", more: "More" };
@@ -40,7 +41,7 @@ function route() {
   $("#title").textContent = { upload: "Upload", contributions: "Contributions", profile: "Fund profile" }[name] || TABS[tab];
   window.scrollTo(0, 0);
   ({ dashboard: showDashboard, accounts: showAccounts, account: () => showAccount(arg), upload: showUpload, contributions: showContributions, profile: () => showProfile(arg),
-     more: showMore }[name] || (() => {}))();
+     goals: showGoals, more: showMore }[name] || (() => {}))();
 }
 
 // ---------- performance ----------
@@ -528,3 +529,154 @@ async function init() {
   route();
 }
 init();
+
+
+// ---------- goals (Phase 6) ----------
+const dollars0 = v => usd.format(Math.round(v || 0));
+const pct0 = f => Math.round((f || 0) * 100) + "%";
+let goalsState = null;
+
+function slider(label, value, { min, max, step, fmt }, onInput) {
+  const out = el("span", { textContent: fmt(value) });
+  const i = el("input", { type: "range", min, max, step, value });
+  i.addEventListener("input", () => { out.textContent = fmt(+i.value); onInput(+i.value); });
+  return el("label", { className: "slider" }, el("span", { className: "lbl" }, label, out), i);
+}
+function fundedBar(f) {
+  const w = Math.max(0, Math.min(100, f * 100));
+  return el("div", { className: "bar" }, el("div", { className: "track" }, el("div", { className: "fill" + (f >= 1 ? " ok" : f < 0.7 ? " warn" : ""), style: `width:${w}%` })));
+}
+const line = (label, value, cls = "") => el("tr", { className: cls }, el("td", { textContent: label }), el("td", { className: "n", textContent: value }));
+
+async function showGoals() {
+  const box = $("#goalsBody");
+  try { goalsState = await api("/api/goals"); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
+  goalsState.work = JSON.parse(JSON.stringify(goalsState.settings.retirement));   // slider copy, not saved
+  goalsState.cover = {};
+  renderGoals();
+}
+
+function renderGoals() {
+  const G = goalsState, box = $("#goalsBody");
+  box.replaceChildren(retirementCard(G), ...G.college.map(c => collegeCard(G, c)), settingsCard(G));
+}
+
+function retirementCard(G) {
+  const card = el("div", { className: "card" });
+  const draw = () => {
+    const s = { ...G.settings, retirement: G.work };
+    const r = Plan.retirement({ ...G.retirement, year: G.year, target: G.target }, s), b = r.cases.base;
+    const rent = r.rent;
+    body.replaceChildren(
+      el("p", { className: "big", textContent: pct0(b.funded) + " funded" }), fundedBar(b.funded),
+      el("p", { className: "sub", textContent: `Base case: ${dollars0(b.projected)} by ${r.retire} vs ${dollars0(r.need)} needed. ` +
+        `Low ${pct0(r.cases.low.funded)} · high ${pct0(r.cases.high.funded)}.` }),
+      el("table", { className: "t" }, el("tbody", {},
+        line("Spending goal (after tax, today's $)", dollars0(r.spend)),
+        line("Social Security, after tax", "−" + dollars0(r.ss_full * (1 - 0.85 * r.tax_rate))),
+        line(`Rental income, after tax${rent.known ? "" : " (not entered)"}`, "−" + dollars0(r.rent_year * (1 - r.tax_rate))),
+        line("Still needed from savings", dollars0(r.gap_after_tax), "strong"),
+        line(`Withdrawal before tax (${Math.round(r.eff_tax * 100)}% average tax)`, dollars0(r.draw)),
+        line(`Savings needed at ${(r.withdrawal_rate * 100).toFixed(2).replace(/\.?0+$/, "")}% a year`, dollars0(r.draw / r.withdrawal_rate)),
+        r.bridge > 0 ? line("Plus years before Social Security starts", dollars0(r.bridge)) : null,
+        line("Total needed", dollars0(r.need), "strong"),
+        line(`Today (${G.retirement.goals.join(" + ")})`, dollars0(G.retirement.balance)),
+        line("Saving per year now", dollars0(r.contrib)),
+        line("Saving per year to be on track (base)", dollars0(b.contrib_needed), "strong"))),
+      rent.known ? el("p", { className: "sub", textContent: `Rental now: ${signedDollars(rent.now_year / 12)} a month after the mortgage; ` +
+        `${dollars0(rent.free_year / 12)} a month once it's paid off${rent.payoff ? " (" + rent.payoff + ")" : ""}.` +
+        (rent.equity !== null ? ` Equity ${dollars0(rent.equity)} is a reserve, not counted.` : "") }) : null,
+      el("p", { className: "sub", textContent: "Today's dollars; returns after inflation, following the Retirement glide path. Your home isn't counted." }));
+  };
+  const body = el("div");
+  const W = G.work, set = k => v => { W[k] = v; draw(); };
+  const contribNow = W.contrib ?? G.retirement.contrib;
+  const sliders = el("div", { className: "stack" },
+    slider("Spending a year", W.spend, { min: 40000, max: 250000, step: 5000, fmt: dollars0 }, set("spend")),
+    slider("Retire in", W.retire_year, { min: G.year + 1, max: G.year + 35, step: 1, fmt: v => String(v) }, set("retire_year")),
+    slider("Saving a year", contribNow, { min: 0, max: 150000, step: 1000, fmt: dollars0 }, set("contrib")),
+    slider("Withdrawal rate", W.withdrawal_rate, { min: 3, max: 5.5, step: 0.25, fmt: v => v + "%" }, set("withdrawal_rate")),
+    slider("Stock return after inflation", W.stock_real, { min: 2, max: 8, step: 0.5, fmt: v => v + "%" }, set("stock_real")));
+  const edit = me && me.canEdit, msg = el("p", { className: "msg", role: "status" });
+  const saved = G.scenarios.length ? el("div", { className: "chips" }, G.scenarios.map(sc => el("button", { type: "button", textContent: sc.name, title: "Load",
+    onclick: () => { Object.assign(G.work, sc.data); renderGoals(); } }))) : null;
+  card.append(el("h2", { textContent: "Retirement" }), body, el("h3", { textContent: "Try a scenario" }), sliders,
+    el("div", { className: "row" },
+      el("button", { type: "button", className: "ghost", textContent: "Reset", onclick: () => { G.work = JSON.parse(JSON.stringify(G.settings.retirement)); renderGoals(); } }),
+      edit ? el("button", { type: "button", textContent: "Save scenario", onclick: async () => {
+        const name = prompt("Name this scenario"); if (!name) return;
+        try { await api("/api/scenarios", { method: "POST", body: JSON.stringify({ name, data: G.work }) }); await showGoals(); } catch (e) { msg.textContent = e.message; }
+      } }) : null,
+      edit && G.scenarios.length ? el("button", { type: "button", className: "ghost", textContent: "Delete a scenario…", onclick: async () => {
+        const name = prompt("Delete which scenario? Type its name:\n" + G.scenarios.map(s => s.name).join("\n")); const sc = G.scenarios.find(s => s.name === name);
+        if (sc) { await api("/api/scenarios/" + sc.id, { method: "DELETE" }); await showGoals(); }
+      } }) : null),
+    ...[saved ? el("p", { className: "sub", textContent: "Saved scenarios (tap to load):" }) : null, saved, msg].filter(Boolean));
+  draw();
+  return card;
+}
+const signedDollars = v => (v < 0 ? "−" : "") + dollars0(Math.abs(v));
+
+function collegeCard(G, c) {
+  const child = G.settings.college.children.find(x => x.code === c.code);
+  const card = el("div", { className: "card" }), body = el("div");
+  const draw = () => {
+    const p = Plan.college({ balance: c.balance, contrib: c.contrib, year: G.year }, G.settings.college, child, G.cover[c.code] ?? 50);
+    body.replaceChildren(
+      el("p", { className: "sub", textContent: `Starts ${p.start} · ${dollars0(c.balance)} today` + (c.stocks_pct !== null ? ` · ${Math.round(c.stocks_pct)}% stocks` : "") +
+        ` · 4 years of in-state tuition and fees: ${dollars0(p.need)} (today's $)` }),
+      el("p", { className: "big", textContent: pct0(p.pace.funded) + " covered at the current pace" }), fundedBar(p.pace.funded),
+      el("table", { className: "t" }, el("tbody", {},
+        line(`Current pace (${dollars0(p.pace.contrib)} a year${c.contrib ? "" : "; none recorded"})`, `${dollars0(p.pace.projected)} · ${pct0(p.pace.funded)}`),
+        line("Stop contributing now", `${pct0(p.stop.funded)} · kids cover ${dollars0(p.stop.kids_pay)}`),
+        line("Fully fund in-state", `${dollars0(p.full.contrib)} a year`),
+        line(`Cover ${p.partial.pct}%`, `${dollars0(p.partial.contrib)} a year · kids cover ${dollars0(p.partial.kids_pay)}`),
+        line("ROTC or service academy", `${dollars0(p.rotc.leftover)} left in the 529`))),
+      el("p", { className: "sub", textContent: "If tuition is covered: a service-academy appointment waives the 10% penalty on withdrawals up to the cost of attendance, " +
+        "up to $35,000 per child can roll into a Roth IRA, and the 529 can move to a sibling." }));
+  };
+  card.append(el("h2", { textContent: "College — " + c.code }), body,
+    slider("Share you cover", G.cover[c.code] ?? 50, { min: 0, max: 100, step: 5, fmt: v => v + "%" }, v => { G.cover[c.code] = v; draw(); }));
+  if (!c.accounts) card.append(el("p", { className: "sub", textContent: `No accounts have the goal "${c.goal}" yet.` }));
+  draw();
+  return card;
+}
+
+function settingsCard(G) {
+  const edit = me && me.canEdit;
+  const section = (key, title, fields, note) => {
+    const data = G.settings[key], msg = el("p", { className: "msg", role: "status" });
+    const inputs = fields.map(([k, label, kind]) => {
+      const i = kind === "bool" ? el("input", { type: "checkbox", checked: data[k] !== false, disabled: !edit })
+        : el("input", { type: "text", inputMode: kind === "month" ? "text" : "decimal", value: data[k] ?? "", disabled: !edit, placeholder: kind === "month" ? "YYYY-MM" : "" });
+      i.dataset.k = k; i.dataset.kind = kind || "num";
+      return kind === "bool" ? el("label", { style: "display:flex;gap:.5rem;align-items:center" }, i, label) : el("label", {}, label, i);
+    });
+    return el("details", { className: "card" }, el("summary", { textContent: title }),
+      note ? el("p", { className: "sub", textContent: note }) : null,
+      el("div", { className: "stack" }, el("div", { className: "grid2" }, inputs),
+        edit ? el("button", { type: "button", textContent: "Save", onclick: async () => {
+          const body = {};
+          for (const i of inputs.map(x => x.querySelector("input") || x)) {
+            body[i.dataset.k] = i.dataset.kind === "bool" ? i.checked : i.dataset.kind === "month" ? i.value.trim() : i.value.trim().replace(/[$,%\s]/g, "");
+          }
+          try { await api("/api/goals/" + key, { method: "PUT", body: JSON.stringify(body) }); msg.textContent = "Saved."; await showGoals(); }
+          catch (e) { msg.textContent = e.message; }
+        } }) : null, msg));
+  };
+  return el("div", {},
+    el("h3", { className: "section", textContent: "Plan settings" }),
+    section("rental", "Rental property", [["rent_monthly", "Rent a month ($)"], ["mgmt_pct", "Management fee (% of rent)"], ["upkeep_pct", "Repairs and vacancy (% of rent)"],
+      ["pi_monthly", "Mortgage principal + interest a month ($)"], ["escrow_monthly", "Property tax + insurance a month ($)"], ["payoff", "Mortgage payoff (YYYY-MM)", "month"],
+      ["balance", "Mortgage balance ($)"], ["value", "Property value ($)"], ["count_pct", "Share of net rent counted (%)"]],
+      "If your mortgage payment includes taxes and insurance (escrow), split it: principal + interest in one box, taxes + insurance in the other. Those continue after payoff."),
+    section("social_security", "Social Security", [["you", "Your yearly benefit ($, today's)"], ["you_start", "Your start year"],
+      ["spouse", "Spouse's yearly benefit ($, today's)"], ["spouse_start", "Spouse's start year"], ["include", "Count Social Security", "bool"]],
+      "From ssa.gov → my Social Security → your estimate at the age you plan to claim. Enter yearly amounts."),
+    section("retirement", "Retirement assumptions", [["spend", "Spending a year (after tax, $)"], ["retire_year", "Retirement year"], ["tax_rate", "Tax rate on retirement income (%)"],
+      ["withdrawal_rate", "Withdrawal rate (%)"], ["contrib", "Saving a year ($; blank = from payday schedules)"], ["stock_real", "Stock return after inflation (%)"],
+      ["bond_real", "Bond return after inflation (%)"], ["spread", "Low/high spread (± points)"], ["include_general", "Count General investing accounts", "bool"]]),
+    section("college", "College assumptions", [["cost", "Yearly tuition and fees today ($)"], ["growth_real", "Cost growth above inflation (%)"], ["years", "Years of college"],
+      ["return_real", "529 return after inflation (%)"], ["spread", "Low/high spread (± points)"]],
+      "Default: Virginia public four-year in-state tuition and mandatory fees, 2026-27 (SCHEV), the higher of Virginia and New York."));
+}
