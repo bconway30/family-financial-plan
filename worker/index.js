@@ -8,6 +8,7 @@
 //              GET /api/mix?scope=all|goal:<g>  any signed-in user (mix vs target, regions, concentration)
 //              PUT /api/securities/<id>/profile admin or editor (a fund's stocks/bonds/cash and regions)
 //              POST /api/profiles[?dry=1]      admin or editor (many profiles from an upload's Profiles sheet)
+//              GET /api/holdings?scope=goal:X|all   every fund, look-through by asset class, gap to target
 //              GET /api/goals                  inputs for the Goals tab (balances, contributions, settings, scenarios)
 //              PUT /api/goals/<section>        admin or editor (retirement, rental, social_security, college settings)
 //              POST /api/scenarios, DELETE /api/scenarios/<id>  admin or editor (saved retirement scenarios)
@@ -24,6 +25,7 @@ import { verifyAccessJwt, tokenFrom } from "./access.js";
 import * as U from "./users.js";
 import * as I from "./importer.js";
 import * as G from "./goals.js";
+import { holdingsView } from "./holdings.js";
 import * as Q from "./accounts.js";
 import { samplePayload, SAMPLE_SCHEDULE, SAMPLE_PLAN } from "./sample.js";
 import { validFeed } from "./pricing.js";
@@ -132,6 +134,11 @@ async function api(req, env, url, user) {
     const scope = url.searchParams.get("scope") || "all";
     if (!/^(all|goal:[\w ()\-]{1,40})$/.test(scope)) return json({ error: "bad_scope" }, 400);
     return json(await Q.mixView(env, scope));
+  }
+  if (path === "/api/holdings" && method === "GET") {
+    const scope = url.searchParams.get("scope") || "goal:Retirement";
+    if (!/^(all|goal:[A-Za-z -]{1,40})$/.test(scope)) return json({ error: "bad_request" }, 400);
+    return json(await holdingsView(env, scope));
   }
   if (path === "/api/goals" && method === "GET") return json(await G.goalsData(env));
   m = path.match(/^\/api\/goals\/(retirement|rental|social_security|college)$/);

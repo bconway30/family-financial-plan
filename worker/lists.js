@@ -1,5 +1,7 @@
 // Allowed values (the upload template's Lists sheet). Kept here, not in the database, so adding a choice is a code change only.
 export const LISTS = {
+  category: ["US large cap", "US small/mid cap", "US total market", "International developed", "Emerging markets", "Global stocks",
+    "Target-date / balanced", "Bonds", "Stable value", "Cash / money market", "Single stock", "Other"],
   owner: ["Brendan", "Bethany", "Joint"],
   account_type: ["Brokerage", "Roth IRA", "Traditional IRA", "401(k)", "403(b)", "TSP", "529 plan", "Certificate of deposit",
     "High-yield savings", "Stock plan (RSU)", "Other"],

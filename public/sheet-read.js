@@ -109,7 +109,7 @@ const COLUMNS = {
   contributions: { accountlabel: "account", date: "date", type: "type", amount: "amount", notes: "notes" },
   profiles: { fundorsecurityname: "name", ticker: "ticker", stocks: "stocks_pct", bonds: "bonds_pct", cash: "cash_pct", us: "region_us",
     europe: "region_europe", developedasiapacific: "region_dev_apac", emergingasia: "region_em_asia", other: "region_other",
-    ofwhichchina: "china_pct", china: "china_pct", employerstock: "employer_stock", source: "profile_source", asof: "profile_as_of", notes: "notes" },
+    ofwhichchina: "china_pct", china: "china_pct", employerstock: "employer_stock", category: "category", source: "profile_source", asof: "profile_as_of", notes: "notes" },
 };
 const DATE_FIELDS = new Set(["as_of", "maturity", "date", "profile_as_of"]);
 // A row needs one of these to count; a row with only an account, a dropdown choice or a note is skipped with a notice.
