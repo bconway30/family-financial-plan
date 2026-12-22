@@ -4,7 +4,7 @@ import * as Plan from "./plan.js";
 
 const $ = s => document.querySelector(s);
 const TABS = { dashboard: "Dashboard", accounts: "Accounts", goals: "Goals", more: "More" };
-const TAB_OF = { account: "accounts", upload: "accounts", contributions: "accounts", profile: "more" };
+const TAB_OF = { holdings: "dashboard", account: "accounts", upload: "accounts", contributions: "accounts", profile: "more" };
 let me = null, pendingImport = null;
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -38,9 +38,9 @@ function route() {
   document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-" + name; });
   const tab = TAB_OF[name] || name;
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.view === tab));
-  $("#title").textContent = { upload: "Upload", contributions: "Contributions", profile: "Fund profile" }[name] || TABS[tab];
+  $("#title").textContent = { upload: "Upload", contributions: "Contributions", profile: "Fund profile", holdings: "Holdings" }[name] || TABS[tab];
   window.scrollTo(0, 0);
-  ({ dashboard: showDashboard, accounts: showAccounts, account: () => showAccount(arg), upload: showUpload, contributions: showContributions, profile: () => showProfile(arg),
+  ({ dashboard: showDashboard, accounts: showAccounts, account: () => showAccount(arg), upload: showUpload, contributions: showContributions, profile: () => showProfile(arg), holdings: () => showHoldings(arg),
      goals: showGoals, more: showMore }[name] || (() => {}))();
 }
 
@@ -117,12 +117,12 @@ async function showDashboard() {
 }
 
 const p0 = v => (v === null || v === undefined ? "—" : v.toFixed(0) + "%");
-function bar(label, value, target) {
+function bar(label, value, target, extra) {
   const v = Math.max(0, Math.min(100, value || 0));
   const track = el("div", { className: "track" }, el("div", { className: "fill", style: `width:${v}%` }));
   if (target !== undefined && target !== null) track.append(el("div", { className: "mark", style: `left:calc(${Math.min(100, target)}% - 1px)`, title: "Target" }));
   return el("div", { className: "bar" }, el("div", { className: "lbl" }, el("span", { textContent: label }),
-    el("span", { textContent: p0(value) + (target !== undefined && target !== null ? ` · target ${p0(target)}` : "") })), track);
+    el("span", { textContent: (extra ? extra + " · " : "") + p0(value) + (target !== undefined && target !== null ? ` · target ${p0(target)}` : "") })), track);
 }
 async function loadMix() {
   try {
@@ -139,7 +139,8 @@ async function loadMix() {
           t ? bar("Bonds + cash", ret.mix.bonds + ret.mix.cash, t.bonds_cash) : null,
           ret.us_pct_of_stocks !== null ? bar("US share of stocks", ret.us_pct_of_stocks, t && t.us_share) : null,
           ret.mix.unknown > 0.5 ? bar("No profile yet", ret.mix.unknown, null) : null),
-        ret.flags.length ? el("ul", { className: "flags" }, ret.flags.map(f => el("li", { textContent: f }))) : el("p", { className: "small pos", textContent: "Within 5 points of target." })));
+        ret.flags.length ? el("ul", { className: "flags" }, ret.flags.map(f => el("li", { textContent: f }))) : el("p", { className: "small pos", textContent: "Within 5 points of target." }),
+        el("a", { href: "#holdings/goal:Retirement", className: "more", textContent: "See funds and what's inside ›" })));
     }
     if (all.total_cents) {
       cards.push(el("div", { className: "card" }, el("h2", { textContent: "Where your stocks are" }),
@@ -153,7 +154,8 @@ async function loadMix() {
           all.largest.map(s => el("tr", {}, el("td", {}, "Largest: " + s.name, s.ticker ? el("span", { className: "tag", textContent: s.ticker }) : null), el("td", { className: "n", textContent: p0(s.pct) }))))),
         el("p", { className: "sub", textContent: "Index funds hold hundreds of companies, so a large share in one fund isn't the same risk as one company." }),
         all.flags.length ? el("ul", { className: "flags" }, all.flags.map(f => el("li", { textContent: f }))) : null,
-        all.unprofiled.length ? el("p", { className: "sub", textContent: `No profile yet: ${all.unprofiled.slice(0, 6).join(", ")}${all.unprofiled.length > 6 ? "…" : ""}. Add them under More → Prices.` }) : null));
+        all.unprofiled.length ? el("p", { className: "sub", textContent: `No profile yet: ${all.unprofiled.slice(0, 6).join(", ")}${all.unprofiled.length > 6 ? "…" : ""}. Add them under More → Prices.` }) : null,
+        el("a", { href: "#holdings/all", className: "more", textContent: "See all funds ›" })));
     }
     $("#dashMix").replaceChildren(...cards);
   } catch (e) { $("#dashMix").replaceChildren(el("p", { className: "err", textContent: "Couldn't load the mix (" + e.message + ")." })); }
@@ -245,6 +247,52 @@ async function showAccount(id) {
   } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: "Couldn't load this account (" + e.message + ")." })); }
 }
 
+// ---------- holdings ----------
+const CATEGORIES = ["US large cap", "US small/mid cap", "US total market", "International developed", "Emerging markets", "Global stocks",
+  "Target-date / balanced", "Bonds", "Stable value", "Cash / money market", "Single stock", "Other"];
+const usd0 = c => usd.format(Math.round(c / 100));
+const hrow = (label, value, cls = "") => el("tr", { className: cls }, el("td", { textContent: label }), el("td", { className: "n", textContent: value }));
+async function showHoldings(scope) {
+  scope = decodeURIComponent(scope || "goal:Retirement");
+  const box = $("#holdingsBody");
+  const chips = el("div", { className: "chips" }, [["goal:Retirement", "Retirement"], ["all", "All investments"]].map(([k, t]) =>
+    el("button", { type: "button", className: k === scope ? "on" : "", textContent: t, onclick: () => { location.hash = "holdings/" + k; } })));
+  box.replaceChildren(chips, el("p", { className: "muted", textContent: "Loading…" }));
+  let d;
+  try { d = await api("/api/holdings?scope=" + encodeURIComponent(scope)); } catch (e) { box.replaceChildren(chips, el("p", { className: "err", textContent: e.message })); return; }
+  if (!d.total_cents) { box.replaceChildren(chips, el("p", { className: "muted", textContent: "Nothing uploaded here yet." })); return; }
+  const scopeName = scope === "all" ? "all investments except the cash reserve" : "retirement accounts";
+  const look = el("div", { className: "card" }, el("h2", { textContent: "What you own, by asset class" }),
+    el("p", { className: "sub", textContent: `${usd0(d.total_cents)} across ${scopeName}. Blended funds (target-date, 529 portfolios) are split into what they hold.` }),
+    el("div", { className: "bars" }, d.buckets.map(b => bar(b.label, b.pct, null, usd0(b.cents)))),
+    d.employer_cents ? el("p", { className: "sub", textContent: `Includes ${usd0(d.employer_cents)} (${p0(d.employer_pct)}) in your employer's stock, counted in US large-cap.` }) : null,
+    el("p", { className: "sub", textContent: "US large vs small/mid follows each fund's category; total-market and blended funds count as about 80% large-cap." }));
+  const cards = [look];
+  if (d.target) {
+    const g = d.target.gap_cents;
+    cards.push(el("div", { className: "card" }, el("h2", { textContent: "Stocks vs target" }),
+      el("table", { className: "t" }, el("tbody", {},
+        hrow("Stocks now", `${usd0(d.stocks_cents)} · ${p0(d.target.known_cents ? d.stocks_cents / d.target.known_cents * 100 : 0)}`),
+        hrow("Target this year", `${usd0(d.target.stocks_cents)} · ${p0(d.target.stocks_pct)}`),
+        hrow(g > 0 ? "Under target by" : "Over target by", usd0(Math.abs(g)), "strong"))),
+      d.target.unknown_pct > 1 ? el("p", { className: "sub warn", textContent: `Measured on the ${p0(100 - d.target.unknown_pct)} that has a fund profile; ${p0(d.target.unknown_pct)} has none yet, so this will shift once those are added.` }) : null,
+      d.bonds_cash_by_account.length ? el("h3", { textContent: "Where the bonds and cash are" }) : null,
+      d.bonds_cash_by_account.length ? el("table", { className: "t" }, el("tbody", {}, d.bonds_cash_by_account.map(w =>
+        hrow(`${w.label} · ${w.tax_treatment}`, usd0(w.cents))))) : null,
+      el("p", { className: "sub", textContent: "Exchanging funds inside a 401(k), 403(b), TSP or IRA doesn't create a tax bill; selling in a taxable account can. Target-date funds rebalance themselves." })));
+  }
+  cards.push(el("div", { className: "card" }, el("h2", { textContent: `Funds (${d.funds.length})` }),
+    el("ul", { className: "list" }, d.funds.map(f => el("li", {}, el("a", { href: "#profile/" + f.id, className: "row-link" },
+      el("div", { className: "row-main" },
+        el("span", { textContent: f.name }, f.ticker ? el("span", { className: "tag", textContent: f.ticker }) : null),
+        el("span", { className: "n", textContent: usd0(f.cents) })),
+      el("div", { className: "small muted", textContent: [f.category || (f.profiled ? "Category not set" : "No profile yet"), p0(f.pct) + " of total",
+        f.stocks_pct !== null ? f.stocks_pct + "% stocks" : null].filter(Boolean).join(" · ") }),
+      el("div", { className: "small muted", textContent: f.accounts.map(a => a.label).join(", ") }))))),
+    el("p", { className: "sub", textContent: "Tap a fund to see or edit its profile and category." })));
+  box.replaceChildren(chips, ...cards);
+}
+
 // ---------- fund profile ----------
 async function showProfile(id) {
   const box = $("#profileBody"), edit = me && me.canEdit;
@@ -253,6 +301,8 @@ async function showProfile(id) {
   if (!s) { box.replaceChildren(el("p", { className: "err", textContent: "Fund not found." })); return; }
   const f = (k, label) => { const i = el("input", { type: "text", inputMode: "decimal", value: s[k] ?? "", disabled: !edit, placeholder: "%" }); i.dataset.k = k; return el("label", {}, label, i); };
   const emp = el("input", { type: "checkbox", checked: !!s.employer_stock, disabled: !edit });
+  const catSel = el("select", { disabled: !edit }, el("option", { value: "", textContent: "Not set" }),
+    CATEGORIES.map(c => el("option", { value: c, textContent: c, selected: s.category === c })));
   const msg = el("p", { className: "msg", role: "status" });
   box.replaceChildren(el("div", { className: "card" }, el("h2", { textContent: s.name }),
     el("p", { className: "sub", textContent: (s.ticker ? s.ticker + " · " : "") + (s.profile_source ? `${s.profile_source}${s.profile_as_of ? " · " + day(s.profile_as_of) : ""}` : "No profile yet") }),
@@ -261,9 +311,10 @@ async function showProfile(id) {
       el("div", { className: "grid2" }, f("stocks_pct", "Stocks %"), f("bonds_pct", "Bonds %"), f("cash_pct", "Cash %")),
       el("div", { className: "grid2" }, f("region_us", "US %"), f("region_europe", "Europe %"), f("region_dev_apac", "Developed Asia-Pacific %"),
         f("region_em_asia", "Emerging Asia %"), f("region_other", "Other %"), f("china_pct", "…of which China %")),
+      el("label", {}, "Category", catSel),
       el("label", { style: "display:flex;gap:.5rem;align-items:center" }, emp, "This is my employer's stock"),
       edit ? el("button", { type: "button", textContent: "Save profile", onclick: async () => {
-        const body = { employer_stock: emp.checked };
+        const body = { employer_stock: emp.checked, category: catSel.value };
         box.querySelectorAll("input[data-k]").forEach(i => { body[i.dataset.k] = i.value.trim(); });
         try { await api(`/api/securities/${s.id}/profile`, { method: "PUT", body: JSON.stringify(body) }); msg.textContent = "Saved."; }
         catch (e) { msg.textContent = e.message; }

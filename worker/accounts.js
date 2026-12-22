@@ -1,5 +1,6 @@
 // Read-side queries for the Accounts screens. An account's value is its latest daily value (from the nightly price
 // job) when that is on or after its latest upload; otherwise the upload itself.
+import { LISTS } from "./lists.js";
 import { FLOW_SIGN, INTERNAL_FLOWS } from "./lists.js";
 import { computeMix, summarize, targetFor } from "./mix.js";
 
@@ -82,7 +83,7 @@ export async function pricing(env) {
            (SELECT MAX(date) FROM prices p WHERE p.symbol = s.feed_symbol) AS last_date,
            (SELECT close FROM prices p WHERE p.symbol = s.feed_symbol ORDER BY date DESC LIMIT 1) AS last_price,
            (SELECT COUNT(*) FROM holdings h WHERE h.security_id = s.id) AS rows,
-           s.price_source, s.stocks_pct, s.bonds_pct, s.cash_pct, s.region_us, s.region_europe, s.region_dev_apac, s.region_em_asia,
+           s.price_source, s.category, s.stocks_pct, s.bonds_pct, s.cash_pct, s.region_us, s.region_europe, s.region_dev_apac, s.region_em_asia,
            s.region_other, s.china_pct, s.employer_stock, s.profile_source, s.profile_as_of,
            (SELECT h.interest_rate FROM holdings h JOIN snapshots sn ON sn.id = h.snapshot_id WHERE h.security_id = s.id
             ORDER BY sn.as_of DESC LIMIT 1) AS interest_rate
@@ -152,6 +153,12 @@ export function checkProfile(b) {
     if ((p.china_pct || 0) > (p.region_em_asia || 0) + 0.01) return { error: "China can't be more than emerging Asia." };
   }
   p.employer_stock = b.employer_stock ? 1 : 0;
+  const cat = String(b.category ?? "").trim();
+  if (cat) {
+    const hit = LISTS.category.find(c => c.toLowerCase() === cat.toLowerCase());
+    if (!hit) return { error: `Category "${cat}" isn't one of: ${LISTS.category.join(", ")}.` };
+    p.category = hit;
+  } else p.category = null;
   return { p };
 }
 // Profiles sheet: match each row to held funds by ticker, else by exact name; check it; save when commit is true.
@@ -174,13 +181,13 @@ export async function importProfiles(env, rows, commit, today) {
     matched.push({ row, name: r.name || r.ticker, holdings: hits.map(h => h.name) });
   }
   if (commit && !errors.length && updates.length)
-    await env.DB.batch(updates.map(u => env.DB.prepare(`UPDATE securities SET ${PROFILE_FIELDS.map(f => f + " = ?").join(", ")}, employer_stock = ?,
-        profile_source = ?, profile_as_of = ? WHERE id = ?`).bind(...PROFILE_FIELDS.map(f => u.p[f]), u.p.employer_stock, u.src, u.asOf, u.id)));
+    await env.DB.batch(updates.map(u => env.DB.prepare(`UPDATE securities SET ${PROFILE_FIELDS.map(f => f + " = ?").join(", ")}, employer_stock = ?, category = ?,
+        profile_source = ?, profile_as_of = ? WHERE id = ?`).bind(...PROFILE_FIELDS.map(f => u.p[f]), u.p.employer_stock, u.p.category, u.src, u.asOf, u.id)));
   return { errors, matched, unmatched, saved: commit && !errors.length ? updates.length : 0 };
 }
 export async function setProfile(env, id, p) {
-  const r = await env.DB.prepare(`UPDATE securities SET ${PROFILE_FIELDS.map(f => f + " = ?").join(", ")}, employer_stock = ?,
+  const r = await env.DB.prepare(`UPDATE securities SET ${PROFILE_FIELDS.map(f => f + " = ?").join(", ")}, employer_stock = ?, category = ?,
       profile_source = 'Entered by hand', profile_as_of = ? WHERE id = ?`)
-    .bind(...PROFILE_FIELDS.map(f => p[f]), p.employer_stock, new Date().toISOString().slice(0, 10), id).run();
+    .bind(...PROFILE_FIELDS.map(f => p[f]), p.employer_stock, p.category, new Date().toISOString().slice(0, 10), id).run();
   return (r.meta && r.meta.changes) || 0;
 }

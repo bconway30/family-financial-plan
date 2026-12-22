@@ -104,3 +104,38 @@ test("API: a Profiles sheet saves many profiles at once, matched by ticker or na
   const s = env.DB.raw.prepare("SELECT stocks_pct, region_us, employer_stock, profile_source, profile_as_of FROM securities WHERE ticker = 'SWPPX'").get();
   assert.deepEqual({ ...s }, { stocks_pct: 100, region_us: 100, employer_stock: 0, profile_source: "Fact sheet", profile_as_of: "2026-11-30" });
 });
+
+test("API: holdings view - funds across accounts, look-through buckets add up, category from profiles, gap to target", async () => {
+  const access = await makeAccess(), env = makeEnv();
+  await commit(env, validate(samplePayload(), [], "2026-12-31"), { source: "sample", by: "test" });
+  const SITE = "https://x.example.workers.dev";
+  const call = async (path, { method = "GET", body } = {}) => {
+    const h = { "cf-access-jwt-assertion": await access.sign({ email: ADMIN }) };
+    if (method !== "GET") { h["content-type"] = "application/json"; h.origin = SITE; }
+    const r = await handle(new Request(SITE + path, { method, headers: h, body: method === "GET" ? undefined : JSON.stringify(body) }), env, { fetcher: access.fetcher });
+    return { status: r.status, data: await r.json() };
+  };
+  const prof = { _row: 2, ticker: "SWPPX", name: "x", stocks_pct: 100, bonds_pct: 0, cash_pct: 0, region_us: 100, region_europe: 0, region_dev_apac: 0,
+    region_em_asia: 0, region_other: 0, china_pct: 0, category: "us large cap" };
+  assert.equal((await call("/api/profiles", { method: "POST", body: { profiles: [{ ...prof, category: "Crypto" }] } })).status, 422);
+  assert.equal((await call("/api/profiles", { method: "POST", body: { profiles: [prof] } })).status, 200);
+  assert.equal(env.DB.raw.prepare("SELECT category FROM securities WHERE ticker = 'SWPPX'").get().category, "US large cap");
+
+  const all = (await call("/api/holdings?scope=all")).data;
+  assert.ok(all.total_cents > 0 && all.funds.length > 3);
+  const sum = all.buckets.reduce((t, b) => t + b.cents, 0);
+  assert.ok(Math.abs(sum - all.total_cents) <= all.buckets.length, "buckets add up to the total");
+  assert.ok(all.funds.every((f, i) => i === 0 || all.funds[i - 1].cents >= f.cents), "largest first");
+  const sw = all.funds.find(f => f.ticker === "SWPPX");
+  assert.equal(sw.category, "US large cap"); assert.equal(sw.stocks_pct, 100);
+  assert.ok(all.buckets.find(b => b.key === "us_large").cents >= sw.cents - 1);
+  assert.equal(all.target, null);
+
+  const ret = (await call("/api/holdings?scope=" + encodeURIComponent("goal:Retirement"))).data;
+  assert.ok(ret.target && ret.target.stocks_pct > 0);
+  assert.equal(ret.target.gap_cents, ret.target.stocks_cents - ret.stocks_cents);
+  assert.ok(ret.target.known_cents < ret.total_cents && ret.target.unknown_pct > 0, "gap measured on profiled funds only");
+  assert.equal(ret.funds.find(f => f.name === "G Fund").category, "Stable value");
+  assert.ok(ret.bonds_cash_by_account.every(w => w.tax_treatment && w.cents > 0));
+  assert.equal((await call("/api/holdings?scope=" + encodeURIComponent("goal:x;drop"))).status, 400);
+});
