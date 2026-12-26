@@ -59,13 +59,30 @@ export function combine(seriesList) {          // seriesList: [{values:[{date, v
 }
 
 /**
+ * When the data really starts for a group of accounts: the first account start date by which accounts holding at least
+ * `share` of the group's money (each at its own first value) are present. Earlier history from a few accounts is ignored,
+ * so a first upload isn't read as money added. Accounts that start later still count as money added.
+ */
+export function dataStart(parts, share = 0.9) {
+  const firsts = parts.filter(p => p.values.length).map(p => ({ date: p.values[0].date, v: Math.max(0, p.values[0].value_cents) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const total = firsts.reduce((t, f) => t + f.v, 0);
+  if (!firsts.length) return null;
+  if (total <= 0) return firsts[firsts.length - 1].date;
+  let c = 0;
+  for (const f of firsts) { c += f.v; if (c >= total * share) return f.date; }
+  return firsts[firsts.length - 1].date;
+}
+
+/**
  * values: [{date, value_cents, estimated}] ascending; flows: [{date, cents (signed), estimated}]; bench(date) -> adj price or null.
  * Returns null when there is no value in the period.
  */
-export function computePerf({ values, flows, period, bench }) {
+export function computePerf({ values, flows, period, bench, floor = null }) {
   if (!values.length) return null;
   const end = values[values.length - 1].date;
-  const want = periodStart(period, end, values[0].date);
+  const asked = periodStart(period, end, values[0].date);
+  const want = floor && floor > asked ? floor : asked;
   let si = 0;
   for (let i = 0; i < values.length; i++) if (values[i].date <= want) si = i;
   const s = values[si], e = values[values.length - 1];
@@ -105,7 +122,7 @@ export function computePerf({ values, flows, period, bench }) {
     if ((i - si) % step === 0 || i === values.length - 1) series.push([values[i].date, values[i].value_cents, cum]);
   }
   return {
-    period, start: s.date, end: e.date, annualized: annual,
+    period, start: s.date, end: e.date, annualized: annual, limited: !!(floor && floor > asked && period !== "ALL"), data_start: floor,
     start_cents: s.value_cents, end_cents: e.value_cents, added_cents: added, gain_cents: gain,
     added_estimated_cents: inP.filter(f => f.estimated).reduce((t, f) => t + f.cents, 0),
     end_estimated: !!e.estimated,

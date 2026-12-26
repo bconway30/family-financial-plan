@@ -1,3 +1,4 @@
+[hidden]{display:none!important}
 :root{--bg:#f4f6f5;--card:#fff;--ink:#16201e;--muted:#5d6b68;--line:#dde3e1;--brand:#14463f;--accent:#1f7a6c;--bad:#b3261e}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1514;--card:#182120;--ink:#e7eeec;--muted:#9aa9a5;--line:#2a3533;--brand:#7fd1c1;--accent:#7fd1c1;--bad:#f2b8b5}}
 *{box-sizing:border-box}
