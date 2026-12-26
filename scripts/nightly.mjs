@@ -189,8 +189,9 @@ export async function run({ q, sources, today, from, log = console.log }) {
         const parts = ids.map(id => per.get(id)).filter(p => p && p.values.length);
         if (!parts.length) continue;
         const series = parts.length === 1 ? parts[0] : F.combine(parts);
+        const floor = parts.length === 1 ? null : F.dataStart(parts);
         for (const period of F.PERIODS) {
-          const r = F.computePerf({ values: series.values, flows: series.flows, period, bench });
+          const r = F.computePerf({ values: series.values, flows: series.flows, period, bench, floor });
           if (r) perfRows.push({ scope, period, data: JSON.stringify(r) });
         }
       }

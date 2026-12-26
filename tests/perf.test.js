@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { xirr, computePerf, combine, periodStart } from "../worker/perf.js";
+import * as F from "../worker/perf.js";
 import { weekdays } from "../worker/pricing.js";
 
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) < tol, `${a} ≈ ${b}`);
@@ -59,4 +60,23 @@ test("combining accounts: one that starts later counts as money brought in, not 
   assert.equal(p.added_cents, 5000);
   assert.equal(p.gain_cents, 100);
   near(p.twr, 0.10);
+});
+
+test("data start: a first upload isn't read as money added; later new accounts still are", () => {
+  const P = F;
+  const v = (pairs) => pairs.map(([date, value_cents]) => ({ date, value_cents, estimated: 0 }));
+  const early = { values: v([["2026-03-01", 40000], ["2026-12-10", 30000], ["2026-12-20", 30000]]), flows: [] };
+  const big = { values: v([["2026-12-10", 700000], ["2026-12-20", 714000]]), flows: [] };
+  const later = { values: v([["2026-12-15", 10000], ["2026-12-20", 10000]]), flows: [] };
+  const start = P.dataStart([early, big, later]);
+  assert.equal(start, "2026-12-10");
+  const s = P.combine([early, big, later]);
+  const r = P.computePerf({ values: s.values, flows: s.flows, period: "YTD", bench: null, floor: start });
+  assert.equal(r.start, "2026-12-10"); assert.equal(r.limited, true);
+  assert.equal(r.start_cents, 730000);
+  assert.equal(r.added_cents, 10000, "only the account that started after the data start counts as money added");
+  assert.equal(r.gain_cents, 14000);
+  assert.ok(Math.abs(r.twr - (754000 / 740000 - 1)) < 1e-9);
+  const all = P.computePerf({ values: s.values, flows: s.flows, period: "ALL", bench: null, floor: start });
+  assert.equal(all.start, "2026-12-10"); assert.equal(all.limited, false);
 });

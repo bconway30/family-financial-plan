@@ -76,6 +76,7 @@ function perfCard(p, title, onPeriod) {
   const ret = p.annualized ? " a year" : "";
   return el("div", { className: "card" }, el("h2", { textContent: title }), chips,
     el("p", { className: "sub", textContent: `${day(p.start)} – ${day(p.end)}${p.end_estimated ? " · latest values estimated" : ""}` }),
+    p.limited ? el("p", { className: "sub warn", textContent: `Your data starts ${day(p.data_start)}, so this is measured from then, not the full ${PERIOD_LABEL[p.period].toLowerCase()}.` }) : null,
     el("div", { className: "split" },
       el("div", {}, "Value at start", el("b", { textContent: money(p.start_cents) })),
       el("div", {}, "Value now", el("b", { textContent: money(p.end_cents) })),
