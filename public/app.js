@@ -2,6 +2,7 @@
 import { readFile } from "./sheet-read.js";
 import * as Plan from "./plan.js";
 import * as BM from "./budget-math.js";
+import * as Say from "./insights.js";
 import { readCsv, readXlsx } from "./sheet-read.js";
 
 const $ = s => document.querySelector(s);
@@ -100,12 +101,6 @@ async function showDashboard() {
     const d = await api("/api/accounts");
     $("#dashTotal").textContent = d.accounts.length ? money(d.total_cents) : "—";
     $("#dashAsOf").textContent = asOfText(d);
-    const pb = $("#dashPending");
-    pb.hidden = !d.pending_contributions;
-    pb.textContent = d.pending_contributions === 1 ? "1 estimated contribution to confirm ›" : `${d.pending_contributions} estimated contributions to confirm ›`;
-    const st = d.stale_prices || [], sb = $("#dashStale");
-    sb.hidden = !st.length;
-    if (st.length) sb.textContent = `${st.length === 1 ? st[0].name + " has" : st.length + " funds have"} had no new price since ${day(st.map(x => x.last_date).sort()[0])}; the last price is being used ›`;
     const goals = {};
     for (const a of d.accounts) goals[a.goal] = (goals[a.goal] || 0) + a.value_cents;
     let perf = { all: null, goals: [] };
@@ -120,8 +115,26 @@ async function showDashboard() {
             `${signedMoney(p.added_cents)} · ${signedMoney(p.gain_cents)} · ${pct(p.personal_return)}${p.annualized ? "/yr" : ""}` }) : null),
           el("td", { className: "n", textContent: money(c) }));
       }))))] : []));
-    if (d.accounts.length) loadMix();
+    showAttention(d, d.accounts.length ? loadMix() : Promise.resolve({}));
   } catch (e) { $("#dashAsOf").textContent = "Couldn't load balances (" + e.message + ")."; }
+}
+
+// Up to three things worth acting on; "All good" only when every check actually loaded.
+const localToday = () => new Date().toLocaleDateString("en-CA");
+async function showAttention(accounts, mixes) {
+  const box = $("#dashAttention"), quiet = p => p.catch(() => null);
+  const [budget, sync, m] = await Promise.all([quiet(api("/api/budget/summary")), quiet(api("/api/budget/sync")), quiet(mixes)]);
+  const missed = [!budget || !sync ? "the budget" : null, !m ? "your mix" : null].filter(Boolean);
+  const items = Say.attention({ accounts, budget, sync, mix: m && m.ret, all: m && m.all, today: localToday(), canEdit: !!(me && me.canEdit) });
+  const draw = all => {
+    const shown = all ? items : items.slice(0, 3), rest = items.length - shown.length;
+    box.replaceChildren(el("div", { className: "card" }, el("h2", { textContent: "What needs attention" }),
+      items.length ? el("ul", { className: "todo" }, shown.map(i => el("li", {}, el("a", { href: i.href }, el("span", { textContent: i.text }), el("span", { textContent: "›", ariaHidden: "true" })))))
+        : missed.length ? null : el("p", { className: "pos", style: "margin:0", textContent: "All good. Nothing needs you right now." }),
+      rest > 0 ? el("button", { type: "button", className: "link edit", textContent: `Show ${rest} more`, onclick: () => draw(true) }) : null,
+      missed.length ? el("p", { className: "sub", textContent: `Couldn't check ${missed.join(" or ")}. Reload to try again.` }) : null));
+  };
+  draw(false);
 }
 
 const p0 = v => (v === null || v === undefined ? "—" : v.toFixed(0) + "%");
@@ -166,7 +179,8 @@ async function loadMix() {
         el("a", { href: "#holdings/all", className: "more", textContent: "See all funds ›" })));
     }
     $("#dashMix").replaceChildren(...cards);
-  } catch (e) { $("#dashMix").replaceChildren(el("p", { className: "err", textContent: "Couldn't load the mix (" + e.message + ")." })); }
+    return { ret, all };
+  } catch (e) { $("#dashMix").replaceChildren(el("p", { className: "err", textContent: "Couldn't load the mix (" + e.message + ")." })); return null; }
 }
 const asOfText = d => !d.as_of ? "No uploads yet." : (d.as_of.oldest === d.as_of.newest ? "As of " + day(d.as_of.newest)
   : `As of ${day(d.as_of.oldest)} – ${day(d.as_of.newest)}`) + (d.accounts.some(a => a.estimated) ? " · includes estimates since your last uploads" : "");
@@ -652,9 +666,16 @@ function slider(label, value, { min, max, step, fmt }, onInput) {
   i.addEventListener("input", () => { out.textContent = fmt(+i.value); onInput(+i.value); });
   return el("label", { className: "slider" }, el("span", { className: "lbl" }, label, out), i);
 }
-function fundedBar(f) {
+// Orange always means "off plan". College coverage is a choice, so it never turns orange.
+function fundedBar(f, offPlan = false) {
   const w = Math.max(0, Math.min(100, f * 100));
-  return el("div", { className: "bar" }, el("div", { className: "track" }, el("div", { className: "fill" + (f >= 1 ? " ok" : f < 0.7 ? " warn" : ""), style: `width:${w}%` })));
+  return el("div", { className: "bar" }, el("div", { className: "track" }, el("div", { className: "fill" + (f >= 1 ? " ok" : offPlan ? " warn" : ""), style: `width:${w}%` })));
+}
+// "Show how": the workings, folded away; stays open while sliders redraw the card.
+function showHow(state, key, ...kids) {
+  const d = el("details", { className: "how", open: !!state[key] }, el("summary", { textContent: "Show how" }), ...kids);
+  d.addEventListener("toggle", () => { state[key] = d.open; });
+  return d;
 }
 const line = (label, value, cls = "") => el("tr", { className: cls }, el("td", { textContent: label }), el("td", { className: "n", textContent: value }));
 
@@ -662,7 +683,7 @@ async function showGoals() {
   const box = $("#goalsBody");
   try { goalsState = await api("/api/goals"); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
   goalsState.work = JSON.parse(JSON.stringify(goalsState.settings.retirement));   // slider copy, not saved
-  goalsState.cover = {};
+  goalsState.cover = {}; goalsState.open = {};
   renderGoals();
 }
 
@@ -676,11 +697,12 @@ function retirementCard(G) {
   const draw = () => {
     const s = { ...G.settings, retirement: G.work };
     const r = Plan.retirement({ ...G.retirement, now: G.now, target: G.target }, s), b = r.cases.base;
-    const rent = r.rent;
+    const rent = r.rent, say = Say.retirementHeadline(r, JSON.stringify(G.work) !== JSON.stringify(G.settings.retirement));
     body.replaceChildren(
-      el("p", { className: "big", textContent: pct0(b.funded) + " funded" }), fundedBar(b.funded),
-      el("p", { className: "sub", textContent: `Base case: ${dollars0(b.projected)} by January ${r.retire} vs ${dollars0(r.need)} needed. ` +
-        `Low ${pct0(r.cases.low.funded)} · high ${pct0(r.cases.high.funded)}.` }),
+      el("p", { className: "lead", textContent: say.lead }), el("p", { className: "leadmore", textContent: say.more }), fundedBar(b.funded, !say.ok),
+      el("p", { className: "sub", textContent: `${dollars0(b.projected)} expected, ${dollars0(r.need)} needed (${pct0(b.funded)} funded). ` +
+        `Weaker returns ${pct0(r.cases.low.funded)}, stronger ${pct0(r.cases.high.funded)}. In today's dollars.` }),
+      showHow(G.open, "retirement",
       el("h3", { textContent: "What you'll need in January " + r.retire }),
       el("table", { className: "t" }, el("tbody", {},
         line("Spending a year (after tax, today's $)", dollars0(r.spend)),
@@ -708,7 +730,7 @@ function retirementCard(G) {
         (rent.equity !== null ? ` Equity ${dollars0(rent.equity)} is a reserve, not counted.` : "") }) : null,
       el("p", { className: "sub", textContent: "Today's dollars; returns after inflation. " +
         (r.stocks_now === null ? "Growth follows your target mix, because over half your money has no fund profile yet. " : `Growth uses the ${pct0(r.stocks_now)} stocks you hold now, easing down with your target path. `) +
-        "Your home isn't counted, nor is what changes if one of you dies early (the smaller Social Security benefit would stop). Working through " + r.retire + "? Set the year to " + (r.retire + 1) + "."  }));
+        "Your home isn't counted, nor is what changes if one of you dies early (the smaller Social Security benefit would stop). Working through " + r.retire + "? Set the year to " + (r.retire + 1) + "."  })));
   };
   const body = el("div");
   const W = G.work, set = k => v => { W[k] = v; draw(); };
@@ -742,12 +764,16 @@ const signedDollars = v => (v < 0 ? "−" : "") + dollars0(Math.abs(v));
 function collegeCard(G, c) {
   const child = G.settings.college.children.find(x => x.code === c.code);
   const card = el("div", { className: "card" }), body = el("div");
+  // The slider stays put in the page while its numbers redraw, so dragging isn't interrupted.
+  const work = el("div");
+  const share = slider("Share you cover", G.cover[c.code] ?? 50, { min: 0, max: 100, step: 5, fmt: v => v + "%" }, v => { G.cover[c.code] = v; draw(); });
   const draw = () => {
-    const p = Plan.college({ balance: c.balance, contrib: c.contrib, now: G.now }, G.settings.college, child, G.cover[c.code] ?? 50);
+    const p = Plan.college({ balance: c.balance, contrib: c.contrib, now: G.now }, G.settings.college, child, G.cover[c.code] ?? 50), say = Say.collegeHeadline(p);
     body.replaceChildren(
+      el("p", { className: "lead", textContent: say.lead }), say.more ? el("p", { className: "leadmore", textContent: say.more }) : "", fundedBar(p.pace.funded),
       el("p", { className: "sub", textContent: `Starts ${p.start} · ${dollars0(c.balance)} today` + (c.stocks_pct !== null ? ` · ${Math.round(c.stocks_pct)}% stocks` : "") +
-        ` · ${p.years} years of in-state tuition and fees: ${dollars0(p.need)} (today's $)` }),
-      el("p", { className: "big", textContent: pct0(p.pace.funded) + " covered at the current pace" }), fundedBar(p.pace.funded),
+        ` · ${p.years} years of in-state tuition and fees: ${dollars0(p.need)} (today's $)` }));
+    work.replaceChildren(
       el("table", { className: "t" }, el("tbody", {},
         line(`Current pace (${dollars0(p.pace.contrib)} a year${c.contrib ? "" : "; none recorded"})`, `${dollars0(p.pace.projected)} · ${pct0(p.pace.funded)}`),
         line("Stop contributing now", `${pct0(p.stop.funded)} · kids cover ${dollars0(p.stop.kids_pay)}`),
@@ -757,8 +783,7 @@ function collegeCard(G, c) {
       el("p", { className: "sub", textContent: "If tuition is covered by an academy or a scholarship, the 10% penalty is waived on withdrawals up to that value, but the growth part is still taxed as income. " +
         "Or, tax-free: move the 529 to a sibling, or roll up to $35,000 over a lifetime into the child's Roth IRA (yearly limits and a 15-year account age apply)." }));
   };
-  card.append(el("h2", { textContent: "College — " + c.code }), body,
-    slider("Share you cover", G.cover[c.code] ?? 50, { min: 0, max: 100, step: 5, fmt: v => v + "%" }, v => { G.cover[c.code] = v; draw(); }));
+  card.append(el("h2", { textContent: "College — " + c.code }), body, showHow(G.open, c.code, work, share));
   if (!c.accounts) card.append(el("p", { className: "sub", textContent: `No accounts have the goal "${c.goal}" yet.` }));
   draw();
   return card;
@@ -841,9 +866,10 @@ async function showBudget() {
       edit ? el("a", { href: "#bplan", className: "more", textContent: "Start with the plan ›" }) : null));
     return;
   }
+  const fresh = el("p", { className: "small fresh", textContent: "Checking how current this is…" });
   const week = el("div", { className: "card" }, el("h2", { textContent: "This week" }),
     el("p", { className: "big" + (w.left < 0 ? " neg" : ""), textContent: (w.left < 0 ? bm(-w.left) + " over" : bm(w.left) + " left") }),
-    meter(w.spent, w.allowance),
+    meter(w.spent, w.allowance), fresh,
     el("p", { className: "sub", textContent: `${bm(w.spent)} of ${bm(w.allowance)} flexible spending · ${shortDay(w.start)}–${shortDay(w.end)}` +
       (w.left > 0 && w.days_left > 1 ? ` · about ${bm(w.per_day)} a day for ${w.days_left} days` : "") }),
     el("a", { href: "#bperiod/week", className: "more", textContent: "See this week ›" }));
@@ -862,16 +888,19 @@ async function showBudget() {
     y.start.slice(5) !== "01-01" ? el("p", { className: "sub", textContent: `Since ${day(y.start)}, your first transaction.` }) : null, kindTable(y.plan, y.actual),
     el("a", { href: "#bperiod/year", className: "more", textContent: "See the year ›" }));
   const sync = el("div", { className: "card" }, el("h2", { textContent: "Bank sync" }), el("p", { className: "muted", textContent: "Loading…" }));
-  api("/api/budget/sync").then(sy => sync.replaceChildren(...syncCard(sy))).catch(() => sync.remove());
+  const freshText = f => { fresh.textContent = f.text; fresh.classList.toggle("warn", f.warn); };
+  api("/api/budget/sync").then(sy => { sync.replaceChildren(...syncCard(sy)); freshText(Say.freshness(sy, d.last_date, localToday(), stamp)); })
+    .catch(() => { sync.remove(); fresh.textContent = "Couldn't check how current this is."; });
   box.replaceChildren(nav,
     d.uncategorized ? el("a", { className: "banner", href: "#btxns/uncategorized", textContent: `${d.uncategorized} transaction${d.uncategorized === 1 ? "" : "s"} to categorize ›` }) : el("span"),
     week, month, trend, year, sync,
     el("p", { className: "sub", textContent: d.last_date ? `Latest transaction ${day(d.last_date)}. Uncategorized money out counts as flexible spending.` : "" }));
 }
 
+const stamp = t => new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 function syncCard(sy) {
   const edit = me && me.canEdit;
-  const when = t => t ? new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "never";
+  const when = t => t ? stamp(t) : "never";
   const head = el("h2", { textContent: "Bank sync" });
   if (!sy.connected) return [head, el("p", { className: "sub", textContent: sy.errors.length ? sy.errors[0] : "Not connected yet. Once the SimpleFIN setup token is saved as a GitHub secret, the nightly job connects and brings in transactions." })];
   return [head,
