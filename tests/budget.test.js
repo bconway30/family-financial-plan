@@ -8,14 +8,16 @@ import { sampleBudgetTxns } from "../worker/sample.js";
 import { makeAccess, makeEnv, ADMIN } from "./helpers.js";
 beforeEach(() => resetKeyCache());
 
-test("weeks run Monday to Sunday; ranges and prorated plans", () => {
-  assert.equal(B.weekStart("2026-12-27"), "2026-12-21");   // Sunday → Monday before
-  assert.equal(B.weekStart("2026-12-28"), "2026-12-28");
+test("weeks run Sunday to Saturday; ranges and prorated plans", () => {
+  assert.equal(B.weekStart("2026-12-27"), "2026-12-27");   // Sunday starts its own week
+  assert.equal(B.weekStart("2026-12-28"), "2026-12-27");   // Monday → the Sunday before
+  assert.equal(B.weekStart("2027-01-02"), "2026-12-27");   // Saturday ends it
+  assert.deepEqual(B.range("week", "2026-12-30"), { start: "2026-12-27", end: "2027-01-02" });
   assert.deepEqual(B.range("month", "2026-02-10"), { start: "2026-02-01", end: "2026-02-28" });
   const cats = [{ id: 1, kind: "income", monthly_cents: 300000, active: 1 }, { id: 2, kind: "fixed", monthly_cents: 31000, active: 1 }, { id: 3, kind: "fixed", monthly_cents: 999, active: 0 }];
   const m = B.planFor(cats, 70000, "2026-01-01", "2026-01-31");
   assert.equal(m.income, 300000); assert.equal(m.fixed, 31000); assert.equal(m.flexible, Math.round(70000 * 31 / 7));
-  const w = B.planFor(cats, 70000, "2026-01-05", "2026-01-11");
+  const w = B.planFor(cats, 70000, "2026-01-04", "2026-01-10");
   assert.equal(w.flexible, 70000); assert.equal(w.fixed, Math.round(31000 * 7 / 31));
   assert.equal(B.planFor(cats, 0, "2026-01-01", "2026-12-31").income, 3600000);
 });
@@ -35,7 +37,7 @@ test("actuals: transfers and not-counted are left out; uncategorized out counts 
   assert.equal(a.flexible, 5000 - 1000 + 2000); assert.equal(a.income, 400000); assert.equal(a.savings, 50000); assert.equal(a.uncategorized, 1);
   assert.equal(a.net, 400000 - 6000 - 50000);
   const ws = B.weekStatus([{ date: "2026-12-22", amount_cents: -20000, category_id: 1 }], cats, 70000, "2026-12-24");
-  assert.deepEqual([ws.spent, ws.left, ws.days_left, ws.per_day], [20000, 50000, 4, 12500]);
+  assert.deepEqual([ws.spent, ws.left, ws.days_left, ws.per_day], [20000, 50000, 3, Math.round(50000 / 3)]);
 });
 
 test("bank files: Chase-style Amount, USAA-style Status, Debit/Credit columns, flip, dedupe of repeats", () => {
@@ -96,10 +98,10 @@ test("API: import is idempotent, rules and bank categories categorize, plan and 
   assert.equal((await call("/api/budget/categories", { method: "PUT", body: { categories: list } })).status, 200);
 
   const sum = (await call("/api/budget/summary?date=2026-12-24")).data;
-  assert.equal(sum.allowance_cents, 70000); assert.equal(sum.week.start, "2026-12-21"); assert.equal(sum.trend.length, 12);
+  assert.equal(sum.allowance_cents, 70000); assert.equal(sum.week.start, "2026-12-20"); assert.equal(sum.trend.length, 12);
   assert.equal(sum.month.plan.income, 910000); assert.ok(sum.month.actual.income >= 910000);
   assert.equal(sum.month.plan.annual, 50000);
-  assert.equal(sum.week.spent, B.actualFor(env.DB.raw.prepare("SELECT * FROM transactions WHERE date BETWEEN '2026-12-21' AND '2026-12-27'").all().map(r => ({ ...r })),
+  assert.equal(sum.week.spent, B.actualFor(env.DB.raw.prepare("SELECT * FROM transactions WHERE date BETWEEN '2026-12-20' AND '2026-12-26'").all().map(r => ({ ...r })),
     sum.categories).flexible, "annual purchases don't use the weekly allowance");
   const gifts = env.DB.raw.prepare("SELECT category_id FROM transactions WHERE description = 'SAMPLE TOY STORE GIFTS'").get();
   assert.equal(gifts.category_id, id("Gifts"));
