@@ -49,10 +49,11 @@ test("2. sync: nothing is lost while one bank is down, and it says which account
     const down = mode !== "ok";
     const accounts = [{ id: "A", conn_id: "c1", name: "Checking", "balance-date": down ? unix("2026-11-21") : at(now) / 1000, transactions: down ? [] : pick("a") },
       { id: "B", conn_id: "c2", name: "Card", "balance-date": at(now) / 1000, transactions: pick("b") }];
-    return new Response(JSON.stringify({ errlist: mode === "error" ? [{ code: "con.auth", msg: "Reconnect", conn_id: "c1" }] : [], connections: [], accounts: mode === "missing" ? accounts.slice(1) : accounts }));
+    return new Response(JSON.stringify({ errlist: mode === "error" ? [{ code: "con.auth", msg: "Reconnect", conn_id: "c1" }] : st < at(now) / 1000 - 45 * 86400 ? [{ code: "gen.", msg: "Requested date range exceeds recommended range of 45 days. In the future, this may be capped." }] : [], connections: [], accounts: mode === "missing" ? accounts.slice(1) : accounts }));
   };
   const run = d => { now = d; return runSync({ q, setupToken: TOKEN, fetcher, log() {}, now: at(d) }); };
-  await run("2026-11-21");
+  assert.equal((await run("2026-11-21")).last_status, "ok", "the date-range notice isn't a failure");
+  assert.ok((await q("SELECT good_through g FROM sync_accounts")).every(r => r.g));
   for (const m of ["error", "silent", "missing"]) { mode = m; const s = await run({ error: "2026-12-05", silent: "2026-12-12", missing: "2026-12-20" }[m]);
     assert.equal(s.last_status, "partial", m); assert.ok(s.errors.some(e => /^Checking hasn't updated since 2026-11-21/.test(e)), m + ": " + s.errors); assert.ok(!s.errors.some(e => /^Card/.test(e))); }
   mode = "ok"; const s = await run("2026-12-27");
