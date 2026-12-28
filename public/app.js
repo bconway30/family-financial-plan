@@ -103,6 +103,9 @@ async function showDashboard() {
     const pb = $("#dashPending");
     pb.hidden = !d.pending_contributions;
     pb.textContent = d.pending_contributions === 1 ? "1 estimated contribution to confirm ›" : `${d.pending_contributions} estimated contributions to confirm ›`;
+    const st = d.stale_prices || [], sb = $("#dashStale");
+    sb.hidden = !st.length;
+    if (st.length) sb.textContent = `${st.length === 1 ? st[0].name + " has" : st.length + " funds have"} had no new price since ${day(st.map(x => x.last_date).sort()[0])}; the last price is being used ›`;
     const goals = {};
     for (const a of d.accounts) goals[a.goal] = (goals[a.goal] || 0) + a.value_cents;
     let perf = { all: null, goals: [] };
@@ -437,6 +440,7 @@ async function onFile() {
   if (status !== 200) { out.replaceChildren(...keep, issueList("Upload failed", [{ sheet: "File", msg: data.message || data.error || "HTTP " + status }], "err")); return; }
   pendingImport = payload;
   const s = data.summary;
+  const check = moneyCheckCard(s.money_check || []);
   const replaced = s.snapshots.filter(x => x.replaces).length;
   out.replaceChildren(...keep, ...[
     el("div", { className: "card" }, el("h2", { textContent: "Ready to save" }),
@@ -449,6 +453,7 @@ async function onFile() {
       el("div", { className: "row" },
         el("button", { type: "button", textContent: "Save", onclick: saveImport }),
         el("button", { type: "button", className: "ghost", textContent: "Cancel", onclick: () => { $("#fileInput").value = ""; out.replaceChildren(); pendingImport = null; } }))),
+    check,
     s.snapshots.length ? el("div", { className: "card" }, el("h2", { textContent: "Snapshots" }),
       el("table", { className: "t" }, el("tbody", {}, s.snapshots.slice(0, 60).map(x => el("tr", {},
         el("td", {}, x.account, el("div", { className: "sub", textContent: day(x.as_of) + " · " + plural(x.rows, "row") + (x.unchanged ? " · unchanged" : x.replaces ? " · replaces" : "") +
@@ -456,6 +461,28 @@ async function onFile() {
         el("td", { className: "n", textContent: money(x.value_cents) }))))),
       s.snapshots.length > 60 ? el("p", { className: "sub", textContent: `…and ${s.snapshots.length - 60} more` }) : null) : null,
     issueList("Check these", data.warnings), skippedNote].filter(Boolean));
+}
+
+// Money that moved since the last upload but isn't recorded: ask, so deposits aren't shown as market gains.
+let moneyAnswers = [];
+function moneyCheckCard(list) {
+  moneyAnswers = [];
+  if (!list.length) return null;
+  const IN = [["Employee payroll", "Paycheck contributions"], ["One-time deposit", "A deposit"], ["Rollover in (from outside)", "A rollover from outside"],
+    ["Transfer in (from another account here)", "A transfer from another account here"], ["", "Reinvested dividends or interest"]];
+  const OUT = [["Withdrawal", "A withdrawal"], ["Transfer out (to another account here)", "A transfer to another account here"], ["Fee", "A fee"], ["", "Something else (not a withdrawal)"]];
+  return el("div", { className: "card" }, el("h2", { textContent: "Did you move money?" }),
+    el("p", { className: "sub", textContent: "Share counts changed by more than your recorded contributions explain. Your answers are saved with the upload, so deposits aren't counted as market gains." }),
+    list.map(c => {
+      const sel = el("select", { ariaLabel: "What was this?" }, el("option", { value: "?", textContent: "Choose what this was…" }),
+        (c.amount_cents > 0 ? IN : OUT).map(([v, t]) => el("option", { value: v, textContent: t })));
+      const amt = el("input", { type: "text", inputMode: "decimal", value: (Math.abs(c.amount_cents) / 100).toFixed(2), ariaLabel: "Amount" });
+      moneyAnswers.push({ c, sel, amt });
+      return el("div", { className: "stack", style: "padding:.6rem 0;border-top:1px solid var(--line)" },
+        el("div", {}, el("b", { textContent: c.account }), el("div", { className: "small muted", textContent:
+          `About ${money(Math.abs(c.amount_cents))} ${c.amount_cents > 0 ? "more" : "less"} in shares between ${day(c.from)} and ${day(c.to)}` })),
+        sel, amt);
+    }));
 }
 
 // The Profiles sheet is checked and saved on its own, with its own button.
@@ -482,6 +509,16 @@ async function profileCard(profiles) {
 async function saveImport() {
   if (!pendingImport) return;
   const out = $("#uploadPreview");
+  const open = moneyAnswers.filter(a => a.sel.value === "?").length;
+  if (open && !confirm(`${open === 1 ? "One question" : open + " questions"} about moved money ${open === 1 ? "is" : "are"} unanswered. Save anyway? Those amounts will count as market gains or losses.`)) return;
+  const extra = [];
+  for (const { c, sel, amt } of moneyAnswers) {
+    if (!sel.value || sel.value === "?") continue;
+    const v = parseFloat(amt.value.replace(/[$,\s]/g, ""));
+    if (!(v > 0)) { alert(`Enter an amount for ${c.account}.`); return; }
+    extra.push({ _row: 0, account: c.account, date: c.to, type: sel.value, amount: v, notes: "Confirmed at upload" });
+  }
+  pendingImport = { ...pendingImport, contributions: [...pendingImport.contributions, ...extra] };
   out.querySelectorAll("button").forEach(b => { b.disabled = true; });
   const { status, data } = await api("/api/import", { method: "POST", body: JSON.stringify(pendingImport), raw: true });
   pendingImport = null; $("#fileInput").value = "";

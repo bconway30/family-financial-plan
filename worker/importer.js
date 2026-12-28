@@ -1,6 +1,6 @@
 // Upload import: validate the three template sheets (sent as JSON by the browser), describe what would change,
 // and commit it in one transaction. Rows carry `_row` (the spreadsheet row number) for error messages.
-import { LISTS, CASH_TYPES, pick } from "./lists.js";
+import { LISTS, CASH_TYPES, pick, FLOW_SIGN } from "./lists.js";
 
 export const LIMITS = { accounts: 200, holdings: 10000, contributions: 10000 };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -162,10 +162,44 @@ export async function plan(env, v) {
     changedSnapshots: snapshots.filter(s => !s.unchanged), storedFlowCount: v.flows.length - flows.length };
 }
 
+/**
+ * Money that seems to have come in or gone out since an account's previous upload but isn't in Contributions: the change
+ * in units of each vested holding at its new price, less what's recorded. Units don't change when markets move, so this
+ * is deposits, withdrawals or reinvested dividends; the owner says which. Small amounts are ignored.
+ */
+export async function moneyCheck(env, v, p) {
+  if (!p.changedSnapshots.length) return [];
+  const lc = s => String(s).toLowerCase(), labels = JSON.stringify([...new Set(p.changedSnapshots.map(s => s.account))]);
+  const snaps = new Map();                                       // account -> Map(as_of -> [{key, units, unit_value, vested}])
+  const put = (acct, asOf, h) => { const k = lc(acct); if (!snaps.has(k)) snaps.set(k, new Map()); const m = snaps.get(k); if (!m.has(asOf)) m.set(asOf, []); if (h) m.get(asOf).push(h); };
+  const incoming = new Set(v.snapshots.map(s => lc(s.account + "|" + s.as_of)));
+  for (const r of (await env.DB.prepare(`SELECT a.label, s.as_of, sec.key, h.units, h.unit_value, h.vested FROM snapshots s JOIN accounts a ON a.id = s.account_id
+      JOIN json_each(?) j ON a.label = j.value JOIN holdings h ON h.snapshot_id = s.id JOIN securities sec ON sec.id = h.security_id`).bind(labels).all()).results)
+    if (!incoming.has(lc(r.label + "|" + r.as_of))) put(r.label, r.as_of, r);
+  for (const h of v.holdings) put(h.account, h.as_of, h);
+  const stored = (await env.DB.prepare(`SELECT a.label AS account, f.date, f.type, f.amount_cents FROM cash_flows f JOIN accounts a ON a.id = f.account_id
+      JOIN json_each(?) j ON a.label = j.value`).bind(labels).all()).results;
+  const flows = [...stored, ...p.flows], out = [];
+  for (const s of p.changedSnapshots) {
+    const m = snaps.get(lc(s.account)); if (!m) continue;
+    const prev = [...m.keys()].filter(d => d < s.as_of).sort().pop(); if (!prev) continue;
+    const sum = list => { const t = new Map(); for (const h of list) if (h.vested) { const x = t.get(h.key) || { units: 0, price: h.unit_value }; x.units += h.units; x.price = h.unit_value; t.set(h.key, x); } return t; };
+    const a = sum(m.get(prev)), b = sum(m.get(s.as_of));
+    let moved = 0, before = 0;
+    for (const x of a.values()) before += x.units * x.price * 100;
+    for (const k of new Set([...a.keys(), ...b.keys()])) moved += ((b.get(k)?.units || 0) - (a.get(k)?.units || 0)) * (b.get(k) || a.get(k)).price * 100;
+    const recorded = flows.filter(f => lc(f.account) === lc(s.account) && f.date > prev && f.date <= s.as_of).reduce((t, f) => t + (FLOW_SIGN[f.type] || 0) * f.amount_cents, 0);
+    const gap = Math.round(moved - recorded);
+    if (Math.abs(gap) >= Math.max(10000, before * 0.005)) out.push({ account: s.account, from: prev, to: s.as_of, amount_cents: gap, recorded_cents: recorded });
+  }
+  return out;
+}
+
 // Summary for the preview screen.
 export async function describe(env, v) {
   const p = await plan(env, v);
   return {
+    money_check: await moneyCheck(env, v, p),
     accounts: { new: v.accounts.filter(a => a.isNew).map(a => a.label), updated: p.accounts.filter(a => !a.isNew).length,
       unchanged: v.accounts.length - p.accounts.length },
     snapshots: p.snapshots,

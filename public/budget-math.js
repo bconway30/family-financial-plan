@@ -127,6 +127,28 @@ export function parseBankRows(rows, { flip = false } = {}) {
   return { txns, errors };
 }
 
+const words = s => new Set(String(s || "").toLowerCase().split(/[^a-z]+/).filter(w => w.length >= 3));
+/**
+ * Which of `rows` are already in `have` (same amount)? Banks and SimpleFIN can date one purchase a few days apart, so:
+ * first pair rows with the same date, then rows up to `days` apart that share a word in the description. Each saved row
+ * is used once, so two real purchases of the same amount both stay. rows/have: [{date, amount_cents, description}] of one
+ * account. Returns a Set of indexes into rows.
+ */
+export function alreadySaved(rows, have, days = 4) {
+  const hit = new Set(), used = new Set(), byAmt = new Map();
+  have.forEach((h, i) => { if (!byAmt.has(h.amount_cents)) byAmt.set(h.amount_cents, []); byAmt.get(h.amount_cents).push(i); });
+  const cands = r => (byAmt.get(r.amount_cents) || []).filter(i => !used.has(i));
+  rows.forEach((r, k) => { const i = cands(r).find(i => have[i].date === r.date); if (i !== undefined) { used.add(i); hit.add(k); } });
+  rows.forEach((r, k) => {
+    if (hit.has(k)) return;
+    const w = words(r.description);
+    const near = cands(r).map(i => [Math.abs(daysBetween(have[i].date, r.date)), i]).filter(([d, i]) => d <= days && [...words(have[i].description)].some(x => w.has(x)))
+      .sort((a, b) => a[0] - b[0])[0];
+    if (near) { used.add(near[1]); hit.add(k); }
+  });
+  return hit;
+}
+
 /** Same day, amount and description can legitimately repeat; number the repeats so each gets its own key. */
 export function dedupeKeys(account, txns) {
   const seen = new Map();

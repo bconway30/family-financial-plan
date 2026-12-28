@@ -5,7 +5,7 @@
 // useless without the GitHub secret. Only posted transactions' date, description and amount are kept, under your label.
 import { d1Http, dbIds } from "./nightly.mjs";
 import { categorize } from "../worker/budget.js";
-import { cleanDescription } from "../public/budget-math.js";
+import { cleanDescription, alreadySaved, addDays } from "../public/budget-math.js";
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 const b64 = buf => Buffer.from(buf).toString("base64"), unb64 = s => new Uint8Array(Buffer.from(s, "base64"));
@@ -40,7 +40,7 @@ export function readAccountSet(set) {
   const accounts = [], txns = [];
   for (const a of set.accounts || []) {
     const bank = conns.get(a.conn_id) || a.org?.name || a.org_name || "";
-    accounts.push({ id: String(a.id), bank, name: a.name || "" });
+    accounts.push({ id: String(a.id), bank, name: a.name || "", conn: a.conn_id, updated: +a["balance-date"] || 0 });
     for (const t of a.transactions || []) {
       if (t.pending || !t.posted) continue;
       const amt = Math.round(parseFloat(t.amount) * 100);
@@ -49,7 +49,12 @@ export function readAccountSet(set) {
     }
   }
   const errors = [...(set.errlist || []).map(e => e.msg || e.message || e.code || JSON.stringify(e)), ...(set.errors || [])].map(String).slice(0, 10);
-  return { accounts, txns, errors };
+  // Which accounts an error is about: named by account or connection; an error naming neither could be any of them.
+  const isCap = m => /date range exceeds limit|was capped/i.test(m);
+  const real = (set.errlist || []).filter(e => !isCap(String(e.msg || e.message || e.code || "")));
+  const loose = (set.errors || []).some(m => !isCap(String(m))) && !real.length;
+  const failed = new Set(accounts.filter(a => loose || real.some(e => e.account_id ? String(e.account_id) === a.id : e.conn_id ? e.conn_id === a.conn : true)).map(a => a.id));
+  return { accounts, txns, errors, failed };
 }
 
 export async function runSync({ q, setupToken, fetcher = fetch, log = console.log, now = Date.now() }) {
@@ -79,12 +84,17 @@ export async function runSync({ q, setupToken, fetcher = fetch, log = console.lo
   }
   if (!state.access) return finish("not_connected", { errors: [] });
 
-  // 2. Fetch posted transactions since the last run (with a week's overlap), or the last 90 days the first time.
+  // 2. Fetch posted transactions from a week before the date every account is known to be complete through (so nothing is
+  //    lost while a bank connection is down), or as far back as SimpleFIN goes the first time.
   const u = new URL(await open(state.access, key));
   const auth = "Basic " + Buffer.from(decodeURIComponent(u.username) + ":" + decodeURIComponent(u.password)).toString("base64");
   u.username = ""; u.password = "";
   const base = u.toString().replace(/\/$/, ""), full = Math.floor((now - 89 * 86400e3) / 1000);   // SimpleFIN caps history at 90 days
-  const since = state.last_ok ? Math.floor((Date.parse(state.last_ok) - 7 * 86400e3) / 1000) : full;
+  const prior = await q("SELECT sfin_id, label, good_through, last_seen FROM sync_accounts");
+  // Accounts gone from SimpleFIN for over 90 days no longer hold the start date back.
+  const live = prior.filter(a => !a.last_seen || Date.parse(a.last_seen) > now - 90 * 86400e3);
+  const oldest = live.length && live.every(a => a.good_through) ? live.map(a => a.good_through).sort()[0] : null;
+  const since = oldest ? Math.max(full, Math.floor((Date.parse(oldest) - 7 * 86400e3) / 1000)) : full;
   const get = async (start, ids = []) => {
     const r = await fetcher(`${base}/accounts?version=2&start-date=${start}${ids.map(id => "&account=" + encodeURIComponent(id)).join("")}`, { headers: { authorization: auth } });
     if (r.status === 403) throw Object.assign(new Error("SimpleFIN refused the connection. It may have been revoked; make a new setup token."), { user: true });
@@ -92,15 +102,15 @@ export async function runSync({ q, setupToken, fetcher = fetch, log = console.lo
     return readAccountSet(await r.json());
   };
   let set;
-  const known = new Map((await q("SELECT sfin_id, label FROM sync_accounts")).map(x => [x.sfin_id, x.label]));
+  const known = new Map(prior.map(x => [x.sfin_id, x.label]));
   try {
     set = await get(since);
     // An account seen for the first time (added in SimpleFIN later) gets its full history, not just the last week.
     const fresh = set.accounts.filter(a => !known.has(a.id)).map(a => a.id);
-    if (state.last_ok && fresh.length) {
+    if (since > full && fresh.length) {
       const more = await get(full, fresh);
       set.txns = set.txns.filter(t => !fresh.includes(t.sfin_id)).concat(more.txns.filter(t => fresh.includes(t.sfin_id)));
-      set.errors.push(...more.errors);
+      set.errors.push(...more.errors); for (const id of more.failed) set.failed.add(id);
     }
   } catch (e) { if (e.user) return finish("error", { errors: [e.message] }); throw e; }
   set.errors = set.errors.filter(m => !/date range exceeds limit|was capped/i.test(m));   // expected on a full-history pull
@@ -131,10 +141,11 @@ export async function runSync({ q, setupToken, fetcher = fetch, log = console.lo
   const csvDupes = new Set();
   if (fresh.length) {
     const lo = fresh.reduce((m, t) => (t.date < m ? t.date : m), "9999"), hi = fresh.reduce((m, t) => (t.date > m ? t.date : m), "0000");
-    const other = await q("SELECT account_label, date, amount_cents FROM transactions WHERE source != 'sync' AND date BETWEEN ? AND ?", [lo, hi]);
-    const counts = new Map();
-    for (const o of other) { const k = `${o.account_label.toLowerCase()}|${o.date}|${o.amount_cents}`; counts.set(k, (counts.get(k) || 0) + 1); }
-    for (const t of fresh) { const k = `${t.label.toLowerCase()}|${t.date}|${t.amount_cents}`; if (counts.get(k)) { counts.set(k, counts.get(k) - 1); csvDupes.add(t.dedupe_key); } }
+    const other = await q("SELECT account_label, date, amount_cents, description FROM transactions WHERE source != 'sync' AND date BETWEEN ? AND ?", [addDays(lo, -4), addDays(hi, 4)]);
+    for (const label of new Set(fresh.map(t => t.label.toLowerCase()))) {
+      const mine = fresh.filter(t => t.label.toLowerCase() === label);
+      for (const i of alreadySaved(mine, other.filter(o => o.account_label.toLowerCase() === label))) csvDupes.add(mine[i].dedupe_key);
+    }
   }
   const insert = fresh.filter(t => !csvDupes.has(t.dedupe_key)).map(t => ({ ...t, category_id: cats.length ? categorize(t, rules, cats) : null }));
   for (let i = 0; i < insert.length; i += 200) {
@@ -142,6 +153,21 @@ export async function runSync({ q, setupToken, fetcher = fetch, log = console.lo
       SELECT json_extract(j.value,'$.label'), 'sync', json_extract(j.value,'$.dedupe_key'), json_extract(j.value,'$.date'), json_extract(j.value,'$.description'),
              json_extract(j.value,'$.amount_cents'), json_extract(j.value,'$.category_id'), 0 FROM json_each(?) j WHERE true`, [JSON.stringify(insert.slice(i, i + 200))]);
   }
+  // 5. Only now that rows are saved: move each healthy account's "complete through" date up to the bank's own update time.
+  const before = new Map(prior.map(a => [a.sfin_id, a.good_through])), stale = [];
+  for (const a of set.accounts) {
+    const upd = a.updated ? Math.min(now, a.updated * 1000) : now, was = before.get(a.id);
+    let good = was || null;
+    if (!set.failed.has(a.id)) {
+      const iso = new Date(upd).toISOString();
+      if (!was || iso > was) { good = iso; await q("UPDATE sync_accounts SET good_through = ? WHERE sfin_id = ?", [iso, a.id]); }
+      if (was && Date.parse(was) < now - 89 * 86400e3 && iso > was) set.errors.push(`${known.get(a.id)} was disconnected for over 89 days, further back than SimpleFIN keeps. Upload a CSV from ${was.slice(0, 10)} to fill the gap.`);
+    }
+    if (good && Date.parse(good) < now - 4 * 86400e3) stale.push([known.get(a.id), good]);
+  }
+  const listed = new Set(set.accounts.map(a => a.id));
+  for (const a of prior) if (!listed.has(a.sfin_id) && a.last_seen && Date.parse(a.last_seen) > now - 30 * 86400e3) stale.push([a.label, a.good_through]);
+  for (const [label, d] of stale) set.errors.push(`${label} hasn't updated since ${d ? d.slice(0, 10) : "it was added"}. Check it in SimpleFIN Bridge; missed transactions are picked up once it reconnects.`);
   return finish(set.errors.length ? "partial" : "ok", { last_ok: new Date(now).toISOString(), errors: set.errors, added: insert.length,
     skipped_uploaded: csvDupes.size, accounts: set.accounts.length });
 }

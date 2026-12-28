@@ -135,6 +135,11 @@ export async function run({ q, sources, today, from, log = console.log }) {
       for (const sym of symbols)
         series.set(sym, await q("SELECT date, close, adj FROM prices WHERE symbol = ? AND date >= ? ORDER BY date", [sym, P.addDays(first, -10)]));
       const lookup = P.makeLookup(series);
+      const inUse = new Set(secs.map(s => s.feed_symbol).filter(Boolean));
+      for (const [sym, rows] of series) {
+        const d = rows.length ? rows[rows.length - 1].date : null;
+        if (inUse.has(sym) && d && P.daysBetween(d, today) > 7) problem(`${sym}: no new price since ${d}; holding that price`);
+      }
       const holdings = await q(`SELECT sn.account_id, sn.as_of, h.units, h.unit_value, h.market_value_cents, h.vested, h.interest_rate,
           s.feed_symbol, s.proxy_ticker AS proxy
         FROM holdings h JOIN snapshots sn ON sn.id = h.snapshot_id JOIN securities s ON s.id = h.security_id ORDER BY sn.account_id, sn.as_of`);

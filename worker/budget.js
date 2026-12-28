@@ -18,8 +18,11 @@ const BANK_MAP = { groceries: "Groceries", "food & drink": "Restaurants & entert
   travel: "Travel", "health & wellness": "Medical", healthcare: "Medical", home: "Home improvements", "home improvement": "Home improvements",
   "gifts & donations": "Gifts", "fees & adjustments": "Other", education: "Education", "credit card payments": "Credit card payments",
   transfer: "Transfers", transfers: "Transfers", paychecks: "Paychecks", "paychecks/salary": "Paychecks", subscriptions: "Subscriptions" };
-const DEFAULT_RULES = [["payment thank you", "Credit card payments"], ["automatic payment", "Credit card payments"], ["chase credit crd", "Credit card payments"],
-  ["epay chase", "Credit card payments"], ["autopay", "Credit card payments"]];
+// Only card issuers' own wording: a bare "autopay" also matches mortgages and utilities, which belong in the budget.
+export const CARD_PATTERNS = ["payment thank you", "payment - thank you", "payment-thank you", "chase credit crd", "chase card", "epay chase", "amex epayment",
+  "american express ach", "citi card online", "citi autopay", "capital one crcardpmt", "capital one mobile pmt", "discover e-payment", "barclaycard",
+  "usaa credit card", "credit card payment", "credit card pmt"];
+const DEFAULT_RULES = CARD_PATTERNS.map(p => [p, "Credit card payments"]);
 
 export async function ensureSetup(env) {
   if ((await env.DB.prepare("SELECT COUNT(*) AS n FROM budget_categories").first()).n) return;
@@ -113,16 +116,15 @@ export async function importTxns(env, body, commit) {
     for (const r of (await env.DB.prepare(`SELECT dedupe_key FROM transactions WHERE dedupe_key IN (${part.map(() => "?").join(",")})`).bind(...part.map(t => t.dedupe_key)).all()).results) existing.add(r.dedupe_key);
   }
   let fresh = keyed.filter(t => !existing.has(t.dedupe_key));
-  // Skip rows the bank sync already brought in for this account (same date and amount), so a CSV for older history can
-  // overlap the synced months safely. Counted, so two real same-day, same-amount purchases still both land once each.
+  // Skip rows the bank sync already brought in for this account (same amount, same or nearly the same date), so a CSV
+  // for older history can overlap the synced months safely.
   let synced = 0;
   if (fresh.length) {
     const lo = fresh.reduce((m, t) => (t.date < m ? t.date : m), "9999"), hi = fresh.reduce((m, t) => (t.date > m ? t.date : m), "0000");
-    const have = (await env.DB.prepare("SELECT date, amount_cents FROM transactions WHERE source = 'sync' AND lower(account_label) = lower(?) AND date BETWEEN ? AND ?")
-      .bind(account, lo, hi).all()).results;
-    const counts = new Map();
-    for (const h of have) { const k = h.date + "|" + h.amount_cents; counts.set(k, (counts.get(k) || 0) + 1); }
-    fresh = fresh.filter(t => { const k = t.date + "|" + t.amount_cents; if (counts.get(k)) { counts.set(k, counts.get(k) - 1); synced++; return false; } return true; });
+    const have = (await env.DB.prepare("SELECT date, amount_cents, description FROM transactions WHERE source = 'sync' AND lower(account_label) = lower(?) AND date BETWEEN ? AND ?")
+      .bind(account, B.addDays(lo, -4), B.addDays(hi, 4)).all()).results;
+    const dup = B.alreadySaved(fresh, have);
+    synced = dup.size; fresh = fresh.filter((t, i) => !dup.has(i));
   }
   const cats = await categories(env), rl = await rules(env);
   for (const t of fresh) t.category_id = categorize(t, rl, cats);
@@ -219,7 +221,7 @@ export async function deleteTxn(env, id) {
 export async function syncStatus(env) {
   const r = await env.DB.prepare("SELECT data FROM sync_state WHERE key = 'simplefin'").first();
   const s = r ? JSON.parse(r.data) : {};
-  const accounts = (await env.DB.prepare(`SELECT sa.sfin_id AS id, sa.label, sa.bank, sa.last_seen,
+  const accounts = (await env.DB.prepare(`SELECT sa.sfin_id AS id, sa.label, sa.bank, sa.last_seen, sa.good_through,
       (SELECT COUNT(*) FROM transactions t WHERE t.dedupe_key LIKE 'sync|' || sa.sfin_id || '|%') AS txns
     FROM sync_accounts sa ORDER BY sa.label`).all()).results;
   return { connected: !!s.access, last_run: s.last_run || null, last_ok: s.last_ok || null, status: s.last_status || "never", errors: s.errors || [],
