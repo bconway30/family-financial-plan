@@ -18,6 +18,10 @@ on:
         description: Also set up Cloudflare Access for production (only after main is deployed)
         type: boolean
         default: false
+      dropbox:
+        description: Copy the Dropbox app key and secret (GitHub secrets) to the production worker
+        type: boolean
+        default: false
 concurrency: setup
 permissions:
   contents: read
@@ -70,3 +74,12 @@ jobs:
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           SPOUSE_EMAIL: ${{ secrets.SPOUSE_EMAIL }}
         run: node scripts/access-setup.mjs production
+      - name: Dropbox secrets (production)
+        if: github.ref == 'refs/heads/main' && inputs.dropbox
+        env:
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
+        run: |
+          [ -n "$DROPBOX_APP_KEY" ] && [ -n "$DROPBOX_APP_SECRET" ] || { echo "DROPBOX_APP_KEY / DROPBOX_APP_SECRET GitHub secrets are missing"; exit 1; }
+          f=$(mktemp) && node -e 'console.log(JSON.stringify({DROPBOX_APP_KEY:process.env.DROPBOX_APP_KEY,DROPBOX_APP_SECRET:process.env.DROPBOX_APP_SECRET}))' > "$f"
+          npx -y wrangler@4 secret bulk "$f" > /dev/null; rc=$?; rm -f "$f"; [ $rc -eq 0 ] && echo "✓ Worker secrets set: DROPBOX_APP_KEY, DROPBOX_APP_SECRET"; exit $rc

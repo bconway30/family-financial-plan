@@ -13,6 +13,9 @@ The design spec is a separate document the owner keeps; `docs/` holds the operat
   Its access URL (a read-only credential) is stored in D1 only encrypted (AES-GCM) with a key derived from the
   `SIMPLEFIN_SETUP_TOKEN` GitHub secret. Synced transactions keep only date, description, amount and your account label.
   Sync runs on production only.
+- **Backups**: a quarterly workbook of production data goes to the owner's own Dropbox (app-folder access, add-only use).
+  The Dropbox refresh token is stored in D1 only encrypted with a key derived from `DROPBOX_APP_SECRET`. Backups leave out
+  credentials, sign-in emails and rebuildable data.
 - **Store only what the views need**: no account numbers, logins, raw uploaded files, employer names,
   children's names or birthdates.
 - Real data goes in only on production, only after Cloudflare Access is on and tested from a signed-out browser.
@@ -22,7 +25,8 @@ The design spec is a separate document the owner keeps; `docs/` holds the operat
 - Run `npm test` before every commit; it must pass.
 - Schema changes are new numbered files in `migrations/`; never edit an applied one.
 - Secrets live only in Worker secrets (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ADMIN_EMAIL`) and GitHub repo secrets
-  (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ADMIN_EMAIL`, `SPOUSE_EMAIL`, `TIINGO_API_KEY`, `SIMPLEFIN_SETUP_TOKEN`). Local values go in `.dev.vars`, which is git-ignored.
+  (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ADMIN_EMAIL`, `SPOUSE_EMAIL`, `TIINGO_API_KEY`, `SIMPLEFIN_SETUP_TOKEN`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`); the setup workflow's "dropbox" option copies the Dropbox
+  pair to the production worker. Local values go in `.dev.vars`, which is git-ignored.
 - Prices: `scripts/nightly.mjs`, run by `.github/workflows/nightly.yml` (GitHub Actions, not a Worker cron: the free Worker
   CPU limit is too small). It sends only ticker symbols / fund ids out. Tiingo's free plan is personal use only.
 - The worker fails closed: no valid Access token, no configured Access settings, or no role → 403.
