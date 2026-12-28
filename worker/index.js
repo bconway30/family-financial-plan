@@ -295,9 +295,9 @@ async function api(req, env, url, user) {
     await BG.ensureSetup(env);
     await BG.savePlan(env, { allowance_cents: SAMPLE_BUDGET_PLAN.allowance_cents });
     await env.DB.batch(Object.entries(SAMPLE_BUDGET_PLAN.monthly).map(([n, c]) => env.DB.prepare("UPDATE budget_categories SET monthly_cents = ? WHERE name = ?").bind(c, n)));
-    await env.DB.batch([["sample mortgage", "Housing"], ["sample electric", "Utilities"], ["sample auto home insurance", "Insurance"], ["sample wireless", "Phone & internet"],
+    await env.DB.batch([["sample mortgage", "Mortgage"], ["sample electric", "Electric"], ["sample auto home insurance", "Life insurance"], ["sample wireless", "Cable & internet"],
       ["transfer to sample brokerage", "Savings & investing"], ["sample 529", "529 contributions"], ["sample employer payroll", "Paychecks"],
-      ["sample streaming", "Subscriptions"], ["sample kids", "Kids"]].map(([p, c]) => env.DB.prepare("INSERT OR IGNORE INTO budget_rules (pattern, category_id) SELECT ?, id FROM budget_categories WHERE name = ?").bind(p, c)));
+      ["sample streaming", "Subscriptions"], ["sample kids", "General & misc"]].map(([p, c]) => env.DB.prepare("INSERT OR IGNORE INTO budget_rules (pattern, category_id) SELECT ?, id FROM budget_categories WHERE name = ?").bind(p, c)));
     for (const [account, txns] of sampleBudgetTxns()) await BG.importTxns(env, { account, txns }, true);
     return json({ ok: true, accounts: v.accounts.length, snapshots: v.snapshots.length, contributions: v.flows.length });
   }

@@ -1,6 +1,8 @@
 // Budget math shared by the browser and the tests. Weeks run Monday to Sunday. Amounts are cents; negative = money out.
-export const KINDS = ["income", "fixed", "flexible", "savings", "transfer", "ignore"];
-export const KIND_LABEL = { income: "Income", fixed: "Fixed bills", flexible: "Flexible spending", savings: "Savings", transfer: "Transfers (not counted)", ignore: "Not counted" };
+export const KINDS = ["income", "fixed", "flexible", "annual", "savings", "transfer", "ignore"];
+export const KIND_LABEL = { income: "Income", fixed: "Fixed bills", flexible: "Flexible spending", annual: "Annual & lumpy", savings: "Savings",
+  transfer: "Transfers (not counted)", ignore: "Not counted" };
+export const PLANNED = ["income", "fixed", "annual", "savings"];   // kinds with their own plan amount; flexible uses the weekly allowance
 
 const D = s => new Date(s + "T00:00:00Z");
 export const iso = d => d.toISOString().slice(0, 10);
@@ -15,7 +17,7 @@ export function range(period, date) {
   return { start: date.slice(0, 4) + "-01-01", end: date.slice(0, 4) + "-12-31" };
 }
 
-/** Plan for a date range: fixed, income and savings are monthly amounts prorated by days; flexible is the weekly allowance by days. */
+/** Plan for a date range: income, fixed, annual and savings are prorated from their monthly amount by days; flexible is the weekly allowance by days. */
 export function planFor(categories, allowanceCents, start, end) {
   const days = daysBetween(start, end) + 1;
   const monthsShare = (() => {               // exact share of calendar months covered
@@ -24,9 +26,9 @@ export function planFor(categories, allowanceCents, start, end) {
       t += (daysBetween(d, last) + 1) / dim; d = addDays(last, 1); }
     return t;
   })();
-  const out = { income: 0, fixed: 0, savings: 0, flexible: Math.round(allowanceCents * days / 7), byCategory: {} };
+  const out = { income: 0, fixed: 0, annual: 0, savings: 0, flexible: Math.round(allowanceCents * days / 7), byCategory: {} };
   for (const c of categories) {
-    if (!c.active || !["income", "fixed", "savings"].includes(c.kind) || !c.monthly_cents) continue;
+    if (!c.active || !PLANNED.includes(c.kind) || !c.monthly_cents) continue;
     const v = Math.round(c.monthly_cents * monthsShare);
     out[c.kind] += v; out.byCategory[c.id] = v;
   }
@@ -36,7 +38,7 @@ export function planFor(categories, allowanceCents, start, end) {
 /** Actuals for transactions in a range. Uncategorized money out counts as flexible; uncategorized money in as income. */
 export function actualFor(txns, categories) {
   const kind = new Map(categories.map(c => [c.id, c.kind]));
-  const out = { income: 0, fixed: 0, savings: 0, flexible: 0, uncategorized: 0, byCategory: {} };
+  const out = { income: 0, fixed: 0, annual: 0, savings: 0, flexible: 0, uncategorized: 0, byCategory: {} };
   for (const t of txns) {
     if (t.pending) continue;
     const k = t.category_id ? kind.get(t.category_id) : (t.amount_cents < 0 ? "flexible" : "income");
@@ -47,7 +49,7 @@ export function actualFor(txns, categories) {
     const key = t.category_id || 0;
     out.byCategory[key] = (out.byCategory[key] || 0) + v;
   }
-  out.net = out.income - out.fixed - out.flexible - out.savings;
+  out.net = out.income - out.fixed - out.annual - out.flexible - out.savings;
   return out;
 }
 

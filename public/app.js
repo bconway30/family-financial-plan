@@ -760,10 +760,10 @@ function meter(spent, plan) {
   return el("div", { className: "bar" }, el("div", { className: "track" }, el("div", { className: "fill" + (f > 1 ? " warn" : ""), style: `width:${Math.min(100, f * 100)}%` })));
 }
 function kindTable(plan, actual, title) {
-  const rows = [["income", "Income"], ["fixed", "Fixed bills"], ["savings", "Savings"], ["flexible", "Flexible spending"]];
+  const rows = [["income", "Income"], ["fixed", "Fixed bills"], ["annual", "Annual & lumpy"], ["savings", "Savings"], ["flexible", "Flexible spending"]];
   return el("table", { className: "t" }, el("thead", {}, el("tr", {}, el("th", { textContent: title || "" }), el("th", { className: "n", textContent: "Actual" }), el("th", { className: "n", textContent: "Plan" }))),
     el("tbody", {}, rows.map(([k, l]) => btr(l, bm(actual[k]), bm(plan[k]))),
-      btr("Left over (income − everything)", bm(actual.net), bm(plan.income - plan.fixed - plan.savings - plan.flexible), "strong")));
+      btr("Left over (income − everything)", bm(actual.net), bm(plan.income - plan.fixed - plan.annual - plan.savings - plan.flexible), "strong")));
 }
 
 async function showBudget() {
@@ -920,29 +920,33 @@ async function showBPlan() {
   let d; try { d = await api("/api/budget/summary"); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
   const allow = el("input", { type: "text", inputMode: "decimal", value: d.allowance_cents ? d.allowance_cents / 100 : "", disabled: !edit, placeholder: "e.g. 600" });
   const rows = d.categories.map(c => ({ ...c }));
+  let annual = true;                                   // enter amounts per year (stored as a twelfth per month)
+  const per = () => (annual ? 12 : 1);
   const tbody = el("ul", { className: "list" });
   const draw = () => tbody.replaceChildren(...rows.map(c => {
     const name = el("input", { type: "text", value: c.name, disabled: !edit, maxLength: 40 }); name.oninput = () => { c.name = name.value; };
     const kind = el("select", { disabled: !edit }, BM.KINDS.map(k => el("option", { value: k, textContent: BM.KIND_LABEL[k], selected: c.kind === k })));
     kind.onchange = () => { c.kind = kind.value; draw(); };
-    const amt = ["income", "fixed", "savings"].includes(c.kind) ? el("input", { type: "text", inputMode: "decimal", value: c.monthly_cents ? c.monthly_cents / 100 : "", disabled: !edit, placeholder: "$ a month" }) : el("span", { className: "small muted", textContent: c.kind === "flexible" ? "weekly allowance" : "not counted" });
-    if (amt.tagName === "INPUT") amt.oninput = () => { const v = amt.value.replace(/[$,\s]/g, ""); c.monthly_cents = v === "" ? null : Math.round(parseFloat(v) * 100); };
+    const amt = BM.PLANNED.includes(c.kind) ? el("input", { type: "text", inputMode: "decimal", value: c.monthly_cents ? Math.round(c.monthly_cents * per()) / 100 : "", disabled: !edit, placeholder: annual ? "$ a year" : "$ a month" }) : el("span", { className: "small muted", textContent: c.kind === "flexible" ? "weekly allowance" : "not counted" });
+    if (amt.tagName === "INPUT") amt.oninput = () => { const v = amt.value.replace(/[$,\s]/g, ""); c.monthly_cents = v === "" ? null : Math.round(parseFloat(v) * 100 / per()); };
     const on = el("input", { type: "checkbox", checked: !!c.active, disabled: !edit, ariaLabel: "In use" }); on.onchange = () => { c.active = on.checked; };
     return el("li", { className: "catrow" }, name, el("div", { className: "catgrid" }, kind, amt, el("label", { className: "small", style: "display:flex;gap:.3rem;align-items:center" }, on, "In use")));
   }));
   draw();
   const msg = el("p", { className: "msg", role: "status" });
-  const totals = () => { const s = k => rows.filter(c => c.active && c.kind === k).reduce((t, c) => t + (c.monthly_cents || 0), 0);
-    const a = Math.round(parseFloat((allow.value || "0").replace(/[$,\s]/g, "")) * 100) || 0;
-    return `Monthly: income ${bm(s("income"))} − fixed ${bm(s("fixed"))} − savings ${bm(s("savings"))} − flexible ~${bm(a * 30.4 / 7)} = ${bm(s("income") - s("fixed") - s("savings") - a * 30.4 / 7)} unplanned.`; };
+  const totals = () => { const k = per(), s = x => rows.filter(c => c.active && c.kind === x).reduce((t, c) => t + (c.monthly_cents || 0), 0) * k;
+    const a = Math.round(parseFloat((allow.value || "0").replace(/[$,\s]/g, "")) * 100) || 0, flex = a * (annual ? 52 : 30.4 / 7);
+    return `${annual ? "Per year" : "Per month"}: take-home ${bm(s("income"))} − fixed ${bm(s("fixed"))} − annual ${bm(s("annual"))} − savings ${bm(s("savings"))} − flexible ~${bm(flex)} = ${bm(s("income") - s("fixed") - s("annual") - s("savings") - flex)} unplanned.`; };
   const tot = el("p", { className: "sub", textContent: totals() });
   box.addEventListener("input", () => { tot.textContent = totals(); });
   box.replaceChildren(
     el("div", { className: "card" }, el("h2", { textContent: "Weekly allowance" }),
       el("p", { className: "sub", textContent: "One amount for all flexible spending (groceries, dining, shopping…), Monday to Sunday." }),
       el("label", {}, "Per week ($)", allow), tot),
-    el("div", { className: "card" }, el("h2", { textContent: "Categories and monthly plan" }),
-      el("p", { className: "sub", textContent: "Monthly amounts for income, fixed bills and savings. Transfers (card payments) and Not counted (e.g. rental property) are left out of the budget." }),
+    el("div", { className: "card" }, el("h2", { textContent: "Categories and plan" }),
+      el("div", { className: "chips" }, ["Per year", "Per month"].map((t, i) => el("button", { type: "button", className: (i === 0) === annual ? "on" : "",
+        textContent: t, onclick: e => { annual = i === 0; e.target.parentNode.querySelectorAll("button").forEach((b, j) => b.classList.toggle("on", j === i)); draw(); tot.textContent = totals(); } }))),
+      el("p", { className: "sub", textContent: "Plan income as take-home pay (what lands in the bank, after taxes, 401(k) and insurance). Annual & lumpy is for costs that come a few times a year (gifts, home projects): planned by the year, outside the weekly allowance. Transfers (card payments) and Not counted are left out." }),
       tbody,
       edit ? el("button", { type: "button", className: "ghost", textContent: "+ Add a category", onclick: () => { rows.push({ name: "", kind: "flexible", monthly_cents: null, active: 1 }); draw(); } }) : null),
     edit ? el("button", { type: "button", textContent: "Save plan", onclick: async () => {

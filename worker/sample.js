@@ -119,8 +119,8 @@ export const SAMPLE_PLAN = {
 };
 
 // Made-up budget for the preview site: a weekly allowance, monthly plan amounts and ~3 months of transactions.
-export const SAMPLE_BUDGET_PLAN = { allowance_cents: 70000, monthly: { Paychecks: 910000, Housing: 260000, Utilities: 24000, Insurance: 31000,
-  "Phone & internet": 14000, Subscriptions: 4500, "Savings & investing": 150000, "529 contributions": 50000 } };
+export const SAMPLE_BUDGET_PLAN = { allowance_cents: 60000, monthly: { Paychecks: 910000, Mortgage: 260000, Electric: 24000, "Life insurance": 31000,
+  "Cable & internet": 14000, Subscriptions: 4500, Gifts: 50000, "Home improvements": 50000, "Savings & investing": 150000, "529 contributions": 50000 } };
 export function sampleBudgetTxns() {
   const checking = [], card = [];
   const add = (list, date, description, cents, bank_category = null) => list.push({ date, description, amount_cents: cents, bank_category });
@@ -143,6 +143,8 @@ export function sampleBudgetTxns() {
       if (rnd() > 0.5) add(card, d(m, day + 5), "SAMPLE ONLINE STORE", -Math.round(3000 + rnd() * 12000), "Shopping");
       if (rnd() > 0.7) add(card, d(m, day + 6), "SAMPLE KIDS ACTIVITY", -Math.round(4000 + rnd() * 6000));
     }
+    if (m === 12) add(card, d(m, 14), "SAMPLE TOY STORE GIFTS", -42000, "Gifts & Donations");
+    if (m === 11) add(card, d(m, 9), "SAMPLE HARDWARE STORE", -31500, "Home");
     add(card, d(m, 26), "Payment Thank You-Mobile", Math.round(240000 + rnd() * 40000));
   }
   return [["Checking (sample)", checking], ["Card (sample)", card]];

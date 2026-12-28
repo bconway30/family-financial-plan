@@ -20,6 +20,13 @@ test("weeks run Monday to Sunday; ranges and prorated plans", () => {
   assert.equal(B.planFor(cats, 0, "2026-01-01", "2026-12-31").income, 3600000);
 });
 
+test("annual kind: planned by the month share, counted outside flexible", () => {
+  const cats = [{ id: 1, kind: "annual", monthly_cents: 50000, active: 1 }, { id: 2, kind: "flexible" }];
+  assert.equal(B.planFor(cats, 0, "2026-01-01", "2026-12-31").annual, 600000);
+  const a = B.actualFor([{ amount_cents: -42000, category_id: 1 }, { amount_cents: -1000, category_id: 2 }], cats);
+  assert.equal(a.annual, 42000); assert.equal(a.flexible, 1000); assert.equal(a.net, -43000);
+});
+
 test("actuals: transfers and not-counted are left out; uncategorized out counts as flexible; pending skipped", () => {
   const cats = [{ id: 1, kind: "flexible" }, { id: 2, kind: "transfer" }, { id: 3, kind: "income" }, { id: 4, kind: "savings" }, { id: 5, kind: "ignore" }];
   const a = B.actualFor([{ amount_cents: -5000, category_id: 1 }, { amount_cents: 1000, category_id: 1 }, { amount_cents: -90000, category_id: 2 },
@@ -83,13 +90,19 @@ test("API: import is idempotent, rules and bank categories categorize, plan and 
 
   assert.equal((await call("/api/budget/plan", { method: "PUT", body: { allowance_cents: -5 } })).status, 400);
   assert.equal((await call("/api/budget/plan", { method: "PUT", body: { allowance_cents: 70000 } })).status, 200);
-  const list = cats.map(c => c.name === "Paychecks" ? { ...c, monthly_cents: 910000 } : c);
-  assert.equal((await call("/api/budget/categories", { method: "PUT", body: { categories: [...list, { name: "Housing", kind: "fixed" }] } })).status, 400, "duplicate name");
+  const list = cats.map(c => c.name === "Paychecks" ? { ...c, monthly_cents: 910000 } : c.name === "Gifts" ? { ...c, monthly_cents: 50000 } : c);
+  assert.equal((await call("/api/budget/categories", { method: "PUT", body: { categories: [...list, { name: "Mortgage", kind: "fixed" }] } })).status, 400, "duplicate name");
+  assert.equal((await call("/api/budget/categories", { method: "PUT", body: { categories: [...list, { name: "Boat", kind: "yacht" }] } })).status, 400, "unknown kind");
   assert.equal((await call("/api/budget/categories", { method: "PUT", body: { categories: list } })).status, 200);
 
   const sum = (await call("/api/budget/summary?date=2026-12-24")).data;
   assert.equal(sum.allowance_cents, 70000); assert.equal(sum.week.start, "2026-12-21"); assert.equal(sum.trend.length, 12);
   assert.equal(sum.month.plan.income, 910000); assert.ok(sum.month.actual.income >= 910000);
+  assert.equal(sum.month.plan.annual, 50000);
+  assert.equal(sum.week.spent, B.actualFor(env.DB.raw.prepare("SELECT * FROM transactions WHERE date BETWEEN '2026-12-21' AND '2026-12-27'").all().map(r => ({ ...r })),
+    sum.categories).flexible, "annual purchases don't use the weekly allowance");
+  const gifts = env.DB.raw.prepare("SELECT category_id FROM transactions WHERE description = 'SAMPLE TOY STORE GIFTS'").get();
+  assert.equal(gifts.category_id, id("Gifts"));
   const yr = (await call("/api/budget/period?period=year&date=2026-12-24")).data;
   assert.equal(yr.months.length, 12); assert.equal(yr.transactions.length, 0);
   const mo = (await call("/api/budget/period?period=month&date=2026-11-10")).data;

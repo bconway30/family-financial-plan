@@ -2,22 +2,22 @@
 import * as B from "../public/budget-math.js";
 
 export const DEFAULT_CATEGORIES = [
-  ["Paychecks", "income"], ["Other income", "income"],
-  ["Housing", "fixed"], ["Utilities", "fixed"], ["Insurance", "fixed"], ["Phone & internet", "fixed"], ["Childcare & school", "fixed"],
-  ["Subscriptions", "fixed"], ["Car payment", "fixed"],
-  ["Groceries", "flexible"], ["Dining", "flexible"], ["Gas & transport", "flexible"], ["Shopping", "flexible"], ["Kids", "flexible"],
-  ["Health", "flexible"], ["Entertainment", "flexible"], ["Travel", "flexible"], ["Gifts & giving", "flexible"], ["Home & repairs", "flexible"],
-  ["Personal care", "flexible"], ["Fees", "flexible"], ["Other", "flexible"],
+  ["Paychecks", "income"], ["Bonus", "income"], ["Other income", "income"],
+  ["Mortgage", "fixed"], ["Electric", "fixed"], ["Natural gas", "fixed"], ["Water", "fixed"], ["Cable & internet", "fixed"], ["Phone", "fixed"],
+  ["Life insurance", "fixed"], ["Car & boat insurance", "fixed"], ["Car payment", "fixed"], ["Loan payments", "fixed"], ["Memberships & dues", "fixed"],
+  ["Education", "fixed"], ["Subscriptions", "fixed"],
+  ["Groceries", "flexible"], ["Restaurants & entertainment", "flexible"], ["Gas", "flexible"], ["General & misc", "flexible"], ["Other", "flexible"],
+  ["Gifts", "annual"], ["Home improvements", "annual"], ["Travel", "annual"], ["Medical", "annual"],
   ["Savings & investing", "savings"], ["529 contributions", "savings"],
-  ["Credit card payments", "transfer"], ["Transfers", "transfer"], ["Rental property", "ignore"],
+  ["Credit card payments", "transfer"], ["Transfers", "transfer"], ["Not in budget", "ignore"],
 ];
-// Bank categories (Chase, USAA and others) mapped to ours when no rule matches.
-const BANK_MAP = { groceries: "Groceries", "food & drink": "Dining", restaurants: "Dining", "restaurants/dining": "Dining", gas: "Gas & transport",
-  "gas/fuel": "Gas & transport", automotive: "Gas & transport", travel: "Travel", shopping: "Shopping", "general merchandise": "Shopping",
-  entertainment: "Entertainment", "health & wellness": "Health", healthcare: "Health", "bills & utilities": "Utilities", utilities: "Utilities",
-  home: "Home & repairs", "home improvement": "Home & repairs", "gifts & donations": "Gifts & giving", "personal": "Personal care",
-  "fees & adjustments": "Fees", education: "Childcare & school", "credit card payments": "Credit card payments", transfer: "Transfers",
-  transfers: "Transfers", paychecks: "Paychecks", "paychecks/salary": "Paychecks", insurance: "Insurance", subscriptions: "Subscriptions" };
+// Bank categories (Chase, USAA and others) mapped to ours when no rule matches. Unclear ones (e.g. "Bills & Utilities") stay uncategorized.
+const BANK_MAP = { groceries: "Groceries", "food & drink": "Restaurants & entertainment", restaurants: "Restaurants & entertainment",
+  "restaurants/dining": "Restaurants & entertainment", entertainment: "Restaurants & entertainment", gas: "Gas", "gas/fuel": "Gas",
+  shopping: "General & misc", "general merchandise": "General & misc", personal: "General & misc", automotive: "General & misc",
+  travel: "Travel", "health & wellness": "Medical", healthcare: "Medical", home: "Home improvements", "home improvement": "Home improvements",
+  "gifts & donations": "Gifts", "fees & adjustments": "Other", education: "Education", "credit card payments": "Credit card payments",
+  transfer: "Transfers", transfers: "Transfers", paychecks: "Paychecks", "paychecks/salary": "Paychecks", subscriptions: "Subscriptions" };
 const DEFAULT_RULES = [["payment thank you", "Credit card payments"], ["automatic payment", "Credit card payments"], ["chase credit crd", "Credit card payments"],
   ["epay chase", "Credit card payments"], ["autopay", "Credit card payments"]];
 
