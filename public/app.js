@@ -919,6 +919,7 @@ async function showBUpload() {
       out.replaceChildren(el("div", { className: "card" }, el("h2", { textContent: "Ready to save" }),
         el("p", { textContent: `${r.new} new transaction${r.new === 1 ? "" : "s"} for ${r.account}${r.first ? ` (${day(r.first)} – ${day(r.last)})` : ""}. ${r.categorized} categorized automatically.` }),
         r.duplicates ? el("p", { className: "sub", textContent: `${r.duplicates} already saved; skipped.` }) : null,
+        r.already_synced ? el("p", { className: "sub", textContent: `${r.already_synced} already brought in by bank sync; skipped.` }) : null,
         r.pending_skipped ? el("p", { className: "sub", textContent: `${r.pending_skipped} pending; they'll come in once posted.` }) : null,
         p.errors.length ? el("p", { className: "sub warn", textContent: `${p.errors.length} row(s) skipped: ${p.errors[0]}` }) : null,
         el("p", { className: "sub", textContent: `${outs} of ${p.txns.length} are money out. If purchases show as money in, tick "purchases are positive" and choose the file again.` }),
@@ -929,7 +930,7 @@ async function showBUpload() {
   };
   file.addEventListener("change", check); flip.addEventListener("change", check);
   box.replaceChildren(el("div", { className: "card" }, el("h2", { textContent: "Upload transactions" }),
-    el("p", { className: "sub", textContent: "USAA: Transactions → Export (CSV). Chase: card → Activity → Download account activity (CSV). Upload one file per account; overlapping dates are fine, repeats are skipped." }),
+    el("p", { className: "sub", textContent: "For history older than bank sync reaches (about 90 days). USAA: Transactions → Export (CSV). Chase: card → Activity → Download account activity (CSV). Use the same account name as on the Bank sync card; overlapping dates are fine, repeats are skipped." }),
     el("div", { className: "stack" }, el("label", {}, "Account", acct), dl, el("label", {}, "File (.csv or .xlsx)", file),
       el("label", { style: "display:flex;gap:.5rem;align-items:center" }, flip, "Purchases are positive in this file"), msg)), out);
 }
