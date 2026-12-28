@@ -14,6 +14,7 @@
 //              POST /api/budget/import[?dry=1], POST /api/budget/transactions, PUT|DELETE /api/budget/transactions/<id>,
 //              PUT /api/budget/plan, PUT /api/budget/categories, PUT /api/budget/sync/accounts/<id>   admin or editor
 //              GET /api/budget/sync            bank sync status and synced accounts
+//              GET /api/backup, GET /api/backup/dropbox/start|callback, DELETE /api/backup/dropbox   admin only (Dropbox backup)
 //              GET /api/holdings?scope=goal:X|all   every fund, look-through by asset class, gap to target
 //              GET /api/goals                  inputs for the Goals tab (balances, contributions, settings, scenarios)
 //              PUT /api/goals/<section>        admin or editor (retirement, rental, social_security, college settings)
@@ -33,6 +34,7 @@ import * as I from "./importer.js";
 import * as G from "./goals.js";
 import { holdingsView } from "./holdings.js";
 import * as BG from "./budget.js";
+import * as BK from "./backup.js";
 import * as Q from "./accounts.js";
 import { samplePayload, SAMPLE_SCHEDULE, SAMPLE_PLAN, SAMPLE_BUDGET_PLAN, sampleBudgetTxns } from "./sample.js";
 import { validFeed } from "./pricing.js";
@@ -141,6 +143,21 @@ async function api(req, env, url, user) {
     const scope = url.searchParams.get("scope") || "all";
     if (!/^(all|goal:[\w ()\-]{1,40})$/.test(scope)) return json({ error: "bad_scope" }, 400);
     return json(await Q.mixView(env, scope));
+  }
+  if (path.startsWith("/api/backup")) {                 // admin only: connect Dropbox for the quarterly backup
+    if (user.role !== "admin") return json({ error: "forbidden" }, 403);
+    if (path === "/api/backup" && method === "GET") return json(await BK.backupStatus(env));
+    if (path === "/api/backup/dropbox/start" && method === "GET") {
+      const r = await BK.startConnect(env, url.origin);
+      return r.error ? json({ error: "invalid", message: r.error }, 400) : new Response(null, { status: 302, headers: { location: r.location } });
+    }
+    if (path === "/api/backup/dropbox/callback" && method === "GET") {
+      const r = await BK.finishConnect(env, url.origin, url.searchParams.get("code"), url.searchParams.get("state"));
+      await r;
+      return new Response(null, { status: 302, headers: { location: "/#more" } });   // the Backups card shows the result
+    }
+    if (path === "/api/backup/dropbox" && method === "DELETE") return json(await BK.disconnect(env));
+    return json({ error: "not_found" }, 404);
   }
   if (path.startsWith("/api/budget/")) {
     const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });

@@ -493,8 +493,25 @@ async function saveImport() {
 
 // ---------- more ----------
 function showMore() {
-  if (me && me.role === "admin") loadUsers();
+  if (me && me.role === "admin") { loadUsers(); loadBackup(); }
   loadPricing();
+}
+
+async function loadBackup() {
+  const card = $("#backupCard"), box = $("#backupBody");
+  card.hidden = false;
+  let b; try { b = await api("/api/backup"); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
+  const lines = [];
+  if (!b.configured) lines.push(el("p", { className: "sub", textContent: "Quarterly backup to your Dropbox isn't set up yet: the Dropbox app key and secret need to be added first." }));
+  else if (!b.connected) lines.push(el("p", { className: "sub", textContent: "Ready to connect. You'll approve access to one Dropbox folder (Apps → Family Financial Plan); the app can only add files there." }),
+    el("a", { className: "more", href: "/api/backup/dropbox/start", textContent: "Connect Dropbox ›" }));
+  else lines.push(el("p", { className: "small" }, el("b", { textContent: "Dropbox connected" }),
+      b.last_run ? ` · last backup ${when(b.last_run)}: ${b.last_status === "ok" ? b.last_file : b.last_status}` : " · first backup on the 1st of next quarter"),
+    el("p", { className: "sub", textContent: "Runs Jan 1, Apr 1, Jul 1 and Oct 1. Files go to Dropbox → Apps → Family Financial Plan." }),
+    el("button", { type: "button", className: "ghost small", textContent: "Disconnect", onclick: async () => {
+      if (!confirm("Stop backing up to Dropbox? Files already in Dropbox stay there.")) return; await api("/api/backup/dropbox", { method: "DELETE" }); loadBackup(); } }));
+  if (b.error) lines.push(el("p", { className: "sub warn", textContent: b.error }));
+  box.replaceChildren(...lines);
 }
 
 const when = iso => iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
