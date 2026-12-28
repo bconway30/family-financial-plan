@@ -1,5 +1,5 @@
 // Phase 6: inputs for the Goals tab, plan settings and saved scenarios. The projections themselves run in public/plan.js.
-import { DEFAULTS, merged } from "../public/plan.js";
+import { DEFAULTS, merged, yearFrac } from "../public/plan.js";
 import { listAccounts, mixView } from "./accounts.js";
 
 const PER_YEAR = { Weekly: 52, "Every 2 weeks": 26, "Twice a month (15th and last day)": 24, Monthly: 12 };
@@ -30,6 +30,14 @@ export async function goalsData(env) {
   const retCents = ret.reduce((t, a) => t + a.value_cents, 0);
   const pretax = ret.filter(a => a.tax_treatment === "Tax-deferred").reduce((t, a) => t + a.value_cents, 0);
   const target = await env.DB.prepare("SELECT * FROM targets WHERE goal = 'Retirement'").first();
+  // The stock share actually held across the counted accounts, measured on funds with a profile (null if over half have none).
+  let stock = 0, known = 0;
+  for (const g of retGoals) if (ret.some(a => a.goal === g)) {
+    const m = await mixView(env, "goal:" + g);
+    stock += m.total_cents * m.mix.stocks / 100; known += m.total_cents * (100 - m.mix.unknown) / 100;
+  }
+  const stocksNow = known > 0 && known >= retCents / 2 ? stock / known : null;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 
   const college = [];
   for (const c of settings.college.children) {
@@ -43,8 +51,8 @@ export async function goalsData(env) {
   const scenarios = (await env.DB.prepare("SELECT id, name, data, created_at FROM scenarios ORDER BY id DESC LIMIT 20").all()).results
     .map(r => ({ ...r, data: (() => { try { return JSON.parse(r.data); } catch { return {}; } })() }));
   return {
-    year: new Date().getUTCFullYear(), settings, target, scenarios,
-    retirement: { balance: retCents / 100, pretax_share: retCents > 0 ? pretax / retCents : 0, accounts: ret.length,
+    year: +today.slice(0, 4), now: yearFrac(today), settings, target, scenarios,
+    retirement: { balance: retCents / 100, pretax_share: retCents > 0 ? pretax / retCents : 0, stocks_now: stocksNow, accounts: ret.length,
       contrib: [...retGoals].reduce((t, g) => t + (contribByGoal[g] || 0), 0) / 100, goals: [...retGoals] },
     college,
   };

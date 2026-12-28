@@ -675,42 +675,47 @@ function retirementCard(G) {
   const card = el("div", { className: "card" });
   const draw = () => {
     const s = { ...G.settings, retirement: G.work };
-    const r = Plan.retirement({ ...G.retirement, year: G.year, target: G.target }, s), b = r.cases.base;
+    const r = Plan.retirement({ ...G.retirement, now: G.now, target: G.target }, s), b = r.cases.base;
     const rent = r.rent;
     body.replaceChildren(
       el("p", { className: "big", textContent: pct0(b.funded) + " funded" }), fundedBar(b.funded),
-      el("p", { className: "sub", textContent: `Base case: ${dollars0(b.projected)} by ${r.retire} vs ${dollars0(r.need)} needed. ` +
+      el("p", { className: "sub", textContent: `Base case: ${dollars0(b.projected)} by January ${r.retire} vs ${dollars0(r.need)} needed. ` +
         `Low ${pct0(r.cases.low.funded)} · high ${pct0(r.cases.high.funded)}.` }),
-      el("h3", { textContent: "What you'll need in " + r.retire }),
+      el("h3", { textContent: "What you'll need in January " + r.retire }),
       el("table", { className: "t" }, el("tbody", {},
-        line("Spending goal (after tax, today's $)", dollars0(r.spend)),
-        line(`Healthcare on Medicare (2 people)`, "+" + dollars0(r.health_year)),
-        line("Social Security, after tax", "−" + dollars0(r.ss_full * (1 - 0.85 * r.tax_rate))),
-        line(`Rental income, after tax${r.rent.known ? "" : " (not entered)"}`, "−" + dollars0(r.rent_year * (1 - r.tax_rate))),
-        line("Still needed from savings, each year", dollars0(r.gap_after_tax), "strong"),
+        line("Spending a year (after tax, today's $)", dollars0(r.spend)),
+        line("Healthcare a year on Medicare, both of you", "+" + dollars0(r.health_year)),
+        line("Social Security, after tax", "−" + dollars0(r.ss_after_tax)),
+        line(`Rental income once the mortgage is paid, after tax${rent.known ? "" : " (not entered)"}`, "−" + dollars0(r.rent_after_tax)),
+        line("Needed from savings, each year", dollars0(r.gap_after_tax), "strong"),
         line(`Before tax (${Math.round(r.eff_tax * 100)}% average tax)`, dollars0(r.draw)),
-        line(`Savings that supports that at ${(r.withdrawal_rate * 100).toFixed(2).replace(/\.?0+$/, "")}% a year`, dollars0(r.draw / r.withdrawal_rate)),
-        r.ss_bridge > 0 ? line("Plus years before Social Security starts", dollars0(r.ss_bridge)) : null,
-        r.health_bridge > 0 ? line("Plus marketplace health cover before Medicare", dollars0(r.health_bridge)) : null,
-        line("Total needed by " + r.retire, dollars0(r.need), "strong"))),
-      el("h3", { textContent: "What you'll have in " + r.retire + " (base case)" }),
+        line(`Savings to cover that for ${Plan.HORIZON} years (${(r.withdrawal_rate * 100).toFixed(2).replace(/\.?0+$/, "")}% a year)`, dollars0(r.level_need)),
+        r.health_growth_adds > 500 ? line(`Plus healthcare rising to ${dollars0(r.health_end)} a year by ${r.retire + Plan.HORIZON - 1}`, dollars0(r.health_growth_adds)) : null,
+        r.ss_bridge > 500 ? line("Plus years before Social Security starts", dollars0(r.ss_bridge)) : null,
+        r.health_bridge > 500 ? line("Plus health cover before Medicare", dollars0(r.health_bridge)) : null,
+        r.mortgage_adds > 500 ? line(`Plus rental mortgage payments until ${rent.payoff}`, dollars0(r.mortgage_adds)) : null,
+        line("Total needed", dollars0(r.need), "strong"))),
+      el("h3", { textContent: "What you'll have in January " + r.retire + " (base case)" }),
       el("table", { className: "t" }, el("tbody", {},
         line(`Today's ${dollars0(G.retirement.balance)} (${G.retirement.goals.join(" + ")}), grown`, dollars0(b.from_balance)),
-        line(`${dollars0(r.contrib)} a year (${G.work.contrib !== null && G.work.contrib !== undefined && G.work.contrib !== "" ? (G.work.contrib === G.settings.retirement.contrib ? "from your settings" : "slider") : "from payday schedules and recent deposits"}) × ${r.years} years = ${dollars0(r.contrib * r.years)} added, grown`, dollars0(b.from_contrib)),
+        line(`${dollars0(r.contrib)} a year (${G.work.contrib !== null && G.work.contrib !== undefined && G.work.contrib !== "" ? (G.work.contrib === G.settings.retirement.contrib ? "from your settings" : "slider") : "from payday schedules and recent deposits"}) × ${r.years.toFixed(1).replace(/\.0$/, "")} years = ${dollars0(r.contrib * r.years)} added, grown`, dollars0(b.from_contrib)),
         line("Projected total", dollars0(b.projected), "strong"),
         line(b.projected >= r.need ? "Cushion over what's needed" : "Shortfall", signedDollars(b.projected - r.need), "strong"),
+        r.stocks_now !== null && r.stocks_target - r.stocks_now > 0.02 ? line(`Projected total if you moved to your ${pct0(r.stocks_target)} stock target`, dollars0(r.projected_at_target)) : null,
         line("Yearly saving that would just reach the need", b.contrib_needed > 0 ? dollars0(b.contrib_needed) : "$0 — already there"))),
       rent.known ? el("p", { className: "sub", textContent: `Rental now: ${signedDollars(rent.now_year / 12)} a month after the mortgage; ` +
         `${dollars0(rent.free_year / 12)} a month once it's paid off${rent.payoff ? " (" + rent.payoff + ")" : ""}.` +
         (rent.equity !== null ? ` Equity ${dollars0(rent.equity)} is a reserve, not counted.` : "") }) : null,
-      el("p", { className: "sub", textContent: "Today's dollars; returns after inflation, following the Retirement glide path. Your home isn't counted." }));
+      el("p", { className: "sub", textContent: "Today's dollars; returns after inflation. " +
+        (r.stocks_now === null ? "Growth follows your target mix, because over half your money has no fund profile yet. " : `Growth uses the ${pct0(r.stocks_now)} stocks you hold now, easing down with your target path. `) +
+        "Your home isn't counted, nor is what changes if one of you dies early (the smaller Social Security benefit would stop). Working through " + r.retire + "? Set the year to " + (r.retire + 1) + "."  }));
   };
   const body = el("div");
   const W = G.work, set = k => v => { W[k] = v; draw(); };
   const contribNow = W.contrib ?? G.retirement.contrib;
   const sliders = el("div", { className: "stack" },
     slider("Spending a year", W.spend, { min: 40000, max: 250000, step: 5000, fmt: dollars0 }, set("spend")),
-    slider("Retire in", W.retire_year, { min: G.year + 1, max: G.year + 35, step: 1, fmt: v => String(v) }, set("retire_year")),
+    slider("Retire in January of", W.retire_year, { min: G.year + 1, max: G.year + 35, step: 1, fmt: v => String(v) }, set("retire_year")),
     slider("Saving a year", contribNow, { min: 0, max: 150000, step: 1000, fmt: dollars0 }, set("contrib")),
     slider("Withdrawal rate", W.withdrawal_rate, { min: 3, max: 5.5, step: 0.25, fmt: v => v + "%" }, set("withdrawal_rate")),
     slider("Stock return after inflation", W.stock_real, { min: 2, max: 8, step: 0.5, fmt: v => v + "%" }, set("stock_real")));
@@ -738,10 +743,10 @@ function collegeCard(G, c) {
   const child = G.settings.college.children.find(x => x.code === c.code);
   const card = el("div", { className: "card" }), body = el("div");
   const draw = () => {
-    const p = Plan.college({ balance: c.balance, contrib: c.contrib, year: G.year }, G.settings.college, child, G.cover[c.code] ?? 50);
+    const p = Plan.college({ balance: c.balance, contrib: c.contrib, now: G.now }, G.settings.college, child, G.cover[c.code] ?? 50);
     body.replaceChildren(
       el("p", { className: "sub", textContent: `Starts ${p.start} · ${dollars0(c.balance)} today` + (c.stocks_pct !== null ? ` · ${Math.round(c.stocks_pct)}% stocks` : "") +
-        ` · 4 years of in-state tuition and fees: ${dollars0(p.need)} (today's $)` }),
+        ` · ${p.years} years of in-state tuition and fees: ${dollars0(p.need)} (today's $)` }),
       el("p", { className: "big", textContent: pct0(p.pace.funded) + " covered at the current pace" }), fundedBar(p.pace.funded),
       el("table", { className: "t" }, el("tbody", {},
         line(`Current pace (${dollars0(p.pace.contrib)} a year${c.contrib ? "" : "; none recorded"})`, `${dollars0(p.pace.projected)} · ${pct0(p.pace.funded)}`),
@@ -749,8 +754,8 @@ function collegeCard(G, c) {
         line("Fully fund in-state", `${dollars0(p.full.contrib)} a year`),
         line(`Cover ${p.partial.pct}%`, `${dollars0(p.partial.contrib)} a year · kids cover ${dollars0(p.partial.kids_pay)}`),
         line("ROTC or service academy", `${dollars0(p.rotc.leftover)} left in the 529`))),
-      el("p", { className: "sub", textContent: "If tuition is covered: a service-academy appointment waives the 10% penalty on withdrawals up to the cost of attendance, " +
-        "up to $35,000 per child can roll into a Roth IRA, and the 529 can move to a sibling." }));
+      el("p", { className: "sub", textContent: "If tuition is covered by an academy or a scholarship, the 10% penalty is waived on withdrawals up to that value, but the growth part is still taxed as income. " +
+        "Or, tax-free: move the 529 to a sibling, or roll up to $35,000 over a lifetime into the child's Roth IRA (yearly limits and a 15-year account age apply)." }));
   };
   card.append(el("h2", { textContent: "College — " + c.code }), body,
     slider("Share you cover", G.cover[c.code] ?? 50, { min: 0, max: 100, step: 5, fmt: v => v + "%" }, v => { G.cover[c.code] = v; draw(); }));
@@ -786,18 +791,18 @@ function settingsCard(G) {
     section("rental", "Rental property", [["rent_monthly", "Rent a month ($)"], ["mgmt_pct", "Management fee (% of rent)"], ["upkeep_pct", "Repairs and vacancy (% of rent)"],
       ["pi_monthly", "Mortgage principal + interest a month ($)"], ["escrow_monthly", "Property tax + insurance a month ($)"], ["payoff", "Mortgage payoff (YYYY-MM)", "month"],
       ["balance", "Mortgage balance ($)"], ["value", "Property value ($)"], ["count_pct", "Share of net rent counted (%)"]],
-      "If your mortgage payment includes taxes and insurance (escrow), split it: principal + interest in one box, taxes + insurance in the other. Those continue after payoff."),
+      "If your mortgage payment includes taxes and insurance (escrow), split it: principal + interest in one box, taxes + insurance in the other. Those continue after payoff. For repairs and vacancy, 10% of rent is a common planning figure."),
     section("social_security", "Social Security", [["you", "Your yearly benefit ($, today's)"], ["you_start", "Your start year"],
       ["spouse", "Spouse's yearly benefit ($, today's)"], ["spouse_start", "Spouse's start year"], ["include", "Count Social Security", "bool"]],
       "From ssa.gov → my Social Security → your estimate at the age you plan to claim. Enter yearly amounts."),
-    section("retirement", "Retirement assumptions", [["spend", "Spending a year (after tax, $)"], ["retire_year", "Retirement year"], ["tax_rate", "Tax rate on retirement income (%)"],
+    section("retirement", "Retirement assumptions", [["spend", "Spending a year (after tax, $)"], ["retire_year", "Retire in January of (year)"], ["tax_rate", "Tax rate on retirement income (%)"],
       ["withdrawal_rate", "Withdrawal rate (%)"], ["contrib", "Saving a year ($; blank = from payday schedules)"], ["stock_real", "Stock return after inflation (%)"],
       ["bond_real", "Bond return after inflation (%)"], ["spread", "Low/high spread (± points)"],
       ["include_general", "Count General investing accounts", "bool"]]),
     section("retirement", "Healthcare", [["you_medicare", "Year you turn 65 (Medicare)"], ["spouse_medicare", "Year spouse turns 65 (Medicare)"],
       ["health_pre65", "Before Medicare: per person a year ($)"], ["health_medicare", "On Medicare: per person a year ($)"],
       ["health_growth", "Growth above inflation (%)"]],
-      "Per person, today's dollars. Before Medicare counts only for years between retirement and 65 (marketplace plan; a 2026 benchmark silver plan for a 60-year-old averages $15,914, KFF). On Medicare is every year from 65: Part B ($2,435 in 2026) plus, if you count them, a drug plan, a supplement or Medicare Advantage, and out-of-pocket. Enter about 2435 for Part B only. Medicare years left blank = your retirement year."),
+      "Per person, today's dollars. Before Medicare counts only for years between retirement and 65 (marketplace plan; a 2026 benchmark silver plan for a 60-year-old averages $15,914, KFF). On Medicare is every year from 65: Part B ($2,513 in 2027) plus, if you count them, a drug plan, a supplement or Medicare Advantage, and out-of-pocket. Enter about 2513 for Part B only. Medicare years left blank = your retirement year."),
     section("college", "College assumptions", [["cost", "Yearly tuition and fees today ($)"], ["growth_real", "Cost growth above inflation (%)"], ["years", "Years of college"],
       ["return_real", "529 return after inflation (%)"], ["spread", "Low/high spread (± points)"]],
       "Default: Virginia public four-year in-state tuition and mandatory fees, 2026-27 (SCHEV), the higher of Virginia and New York."));
