@@ -137,6 +137,9 @@ export function holdingValue(h, asOf, date, lookup) {
     const now = lookup(h.feed_symbol, date), then = lookup(h.feed_symbol, asOf);
     if (now && then) return mv * (now.adj / then.adj);
     if (now) return h.units * now.close * 100;
+    // The feed has stopped: hold its last price since the upload rather than dropping back to the uploaded value.
+    const last = lookup(h.feed_symbol, date, Infinity);
+    if (last && last.date >= asOf) return then ? mv * (last.adj / then.adj) : h.units * last.close * 100;
   }
   // Proxy fund: apply its return since the upload.
   if (h.proxy) {

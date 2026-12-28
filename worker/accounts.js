@@ -28,7 +28,12 @@ export async function listAccounts(env) {
   const total = results.reduce((t, a) => t + a.value_cents, 0);
   const dates = results.map(a => a.as_of).filter(Boolean).sort();
   const pending = (await env.DB.prepare("SELECT COUNT(*) AS n FROM cash_flows WHERE status = 'estimated'").first()).n;
-  return { accounts: results, total_cents: total, pending_contributions: pending, unvested_cents: results.reduce((t, a) => t + a.unvested_cents, 0),
+  // Funds you hold now whose price feed has stopped (over a week behind the newest price); their last price is held.
+  const stale = (await env.DB.prepare(`SELECT name, last_date FROM (SELECT DISTINCT s.id, s.name, (SELECT MAX(date) FROM prices WHERE symbol = s.feed_symbol) AS last_date
+      FROM accounts a JOIN snapshots sn ON sn.id = ${LATEST} JOIN holdings h ON h.snapshot_id = sn.id JOIN securities s ON s.id = h.security_id
+      WHERE a.active = 1 AND s.feed_symbol IS NOT NULL)
+    WHERE last_date IS NOT NULL AND last_date < date((SELECT MAX(date) FROM prices), '-7 days') ORDER BY name`).all()).results;
+  return { accounts: results, stale_prices: stale, total_cents: total, pending_contributions: pending, unvested_cents: results.reduce((t, a) => t + a.unvested_cents, 0),
     as_of: dates.length ? { oldest: dates[0], newest: dates[dates.length - 1] } : null };
 }
 

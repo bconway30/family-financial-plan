@@ -12,7 +12,7 @@ const SET = { errlist: [], connections: [{ conn_id: "c1", name: "Example Bank", 
   accounts: [{ id: "ACT-1", name: "Everyday Checking 123456", conn_id: "c1", currency: "USD", balance: "100.00", "balance-date": 0,
     transactions: [
       { id: "T1", posted: unix("2026-12-20"), amount: "-54.21", description: "SAMPLE GROCER" },
-      { id: "T2", posted: unix("2026-12-21"), amount: "-500.00", description: "EXAMPLE CARD AUTOPAY" },
+      { id: "T2", posted: unix("2026-12-21"), amount: "-500.00", description: "CHASE CREDIT CRD AUTOPAY" },
       { id: "T3", posted: 0, amount: "-9.99", description: "PENDING THING", pending: true },
       { id: "T4", posted: unix("2026-12-22"), amount: "-12.00", description: "SAMPLE CAFE" }] }] };
 
@@ -62,7 +62,7 @@ test("runSync: claims once, stores only the sealed URL, imports posted transacti
   const rows = env.DB.raw.prepare("SELECT account_label, description, amount_cents, category_id, source FROM transactions WHERE source = 'sync' ORDER BY date").all();
   assert.equal(rows.length, 2); assert.equal(rows[0].account_label, "Example Bank Everyday Checking");
   const ccId = env.DB.raw.prepare("SELECT id FROM budget_categories WHERE name = 'Credit card payments'").get().id;
-  assert.equal(rows[1].category_id, ccId, "default autopay rule applies to synced rows");
+  assert.equal(rows[1].category_id, ccId, "default card-payment rule applies to synced rows");
 
   // Second run: same token isn't claimed again (the fake bank would 403), nothing duplicated.
   const s2 = await runSync({ q, setupToken: token, fetcher: bank.fetcher, now: Date.parse("2026-12-29T11:00:00Z") });
@@ -82,7 +82,7 @@ test("runSync: claims once, stores only the sealed URL, imports posted transacti
 
   // A CSV of older history that overlaps synced days: synced rows are skipped, older ones added.
   const csv = await importTxns(env, { account: "Example Bank Everyday Checking", txns: [
-    { date: "2026-12-20", description: "SAMPLE GROCER #12", amount_cents: -5421 }, { date: "2026-12-21", description: "Example card autopay", amount_cents: -50000 },
+    { date: "2026-12-20", description: "SAMPLE GROCER #12", amount_cents: -5421 }, { date: "2026-12-21", description: "Chase credit crd autopay", amount_cents: -50000 },
     { date: "2026-09-02", description: "OLDER PURCHASE", amount_cents: -3300 }] }, true);
   assert.equal(csv.already_synced, 2); assert.equal(csv.saved, 1);
 

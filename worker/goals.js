@@ -2,7 +2,7 @@
 import { DEFAULTS, merged } from "../public/plan.js";
 import { listAccounts, mixView } from "./accounts.js";
 
-const PER_YEAR = { Weekly: 52, "Every 2 weeks": 26, "Twice a month": 24, Monthly: 12 };
+const PER_YEAR = { Weekly: 52, "Every 2 weeks": 26, "Twice a month (15th and last day)": 24, Monthly: 12 };
 
 export async function goalsData(env) {
   const stored = {};
