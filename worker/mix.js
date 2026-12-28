@@ -82,7 +82,9 @@ export function summarize(m, target) {
     const bondsCash = res.mix.bonds + res.mix.cash;
     res.diff = { stocks: res.mix.stocks - target.stocks, bonds_cash: bondsCash - target.bonds_cash,
       us_share: res.us_pct_of_stocks === null ? null : res.us_pct_of_stocks - target.us_share };
-    if (Math.abs(res.diff.stocks) > target.band) f.push(`Stocks are ${res.mix.stocks.toFixed(0)}%, target ${target.stocks.toFixed(0)}% (${res.diff.stocks > 0 ? "over" : "under"} by ${Math.abs(res.diff.stocks).toFixed(0)} points)`);
+    // Money with no fund profile might be stocks, so only call stocks "under" if they'd be under even then.
+    const under = target.stocks - (res.mix.stocks + res.mix.unknown) > target.band;
+    if (res.diff.stocks > target.band || under) f.push(`Stocks are ${res.mix.stocks.toFixed(0)}%, target ${target.stocks.toFixed(0)}% (${res.diff.stocks > 0 ? "over" : "under"} by ${Math.abs(res.diff.stocks).toFixed(0)} points)`);
     if (res.diff.us_share !== null && Math.abs(res.diff.us_share) > target.band) f.push(`US is ${res.us_pct_of_stocks.toFixed(0)}% of stocks, target ${target.us_share}%`);
   }
   for (const r of res.regions) if (r.key !== "us" && r.pct > LIMITS.region) f.push(`${r.label} is ${r.pct.toFixed(0)}% of stocks`);
