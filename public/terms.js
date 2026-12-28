@@ -1,0 +1,20 @@
+// One-line, plain-English explanations. Tapping a dotted-underlined term in the app shows its line right there.
+export const TERMS = {
+  your_return: "How your own dollars did, counting when you added them. A big deposit just before a drop pulls this down.",
+  investments_return: "How the investments themselves did, ignoring when you added money. Use this one to compare with index funds. Also called time-weighted return.",
+  blend: "What low-cost index funds would have earned over the same dates with your current split of US stocks, international stocks, bonds and cash. It's a fairer yardstick than the S&P 500, which is all US stocks.",
+  you_added: "Deposits, payroll and employer contributions, minus withdrawals.",
+  markets_added: "The change in value that didn't come from money you added: price changes, dividends and interest.",
+  funded: "Expected savings divided by what you'll need. 100% means just enough; above that is cushion.",
+  weaker_returns: "The same plan with stocks earning a couple of points less, or more, every year than you've assumed.",
+  todays_dollars: "Inflation is already taken out, so these amounts buy what they would buy today.",
+  withdrawal_rate: "The share of your savings you'd spend in the first year of retirement, then adjust for inflation. Around 4% has historically lasted about 30 years.",
+  real_return: "Growth after subtracting inflation. If stocks earn 8% and prices rise 3%, that's about 5%.",
+  target_path: "Your target share of stocks steps down a little each year, so savings swing less as retirement gets close.",
+  stable_value: "A low-risk fund found in many workplace plans. It earns steady interest and rarely changes in price.",
+  concentration: "How much rides on one holding. A big share in one company is riskier than the same share in an index fund.",
+  flexible: "Everyday spending you can steer week to week, like groceries, dining and gas. Your weekly allowance covers this.",
+  annual: "Bills that come once or a few times a year, such as insurance or taxes. The plan sets a little aside each month.",
+  allowance: "What you've decided to spend each week, Sunday to Saturday, on flexible spending.",
+  profile: "What a fund holds: its split of stocks, bonds and cash, and where its stocks are. The app needs it to work out your mix.",
+};

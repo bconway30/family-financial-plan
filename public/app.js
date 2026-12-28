@@ -3,11 +3,12 @@ import { readFile } from "./sheet-read.js";
 import * as Plan from "./plan.js";
 import * as BM from "./budget-math.js";
 import * as Say from "./insights.js";
+import { TERMS } from "./terms.js";
 import { readCsv, readXlsx } from "./sheet-read.js";
 
 const $ = s => document.querySelector(s);
 const TABS = { dashboard: "Dashboard", accounts: "Accounts", budget: "Budget", goals: "Goals", more: "More" };
-const TAB_OF = { bperiod: "budget", btxns: "budget", bupload: "budget", bplan: "budget", badd: "budget", holdings: "dashboard", account: "accounts", upload: "accounts", contributions: "accounts", profile: "more" };
+const TAB_OF = { bperiod: "budget", btxns: "budget", bupload: "budget", bplan: "budget", badd: "budget", holdings: "dashboard", account: "accounts", upload: "accounts", contributions: "accounts", profile: "dashboard" };
 let me = null, pendingImport = null;
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -32,6 +33,22 @@ function el(tag, props = {}, ...kids) {
   const n = Object.assign(document.createElement(tag), props);
   kids.flat().forEach(k => k !== null && k !== undefined && n.append(k));
   return n;
+}
+
+// A term with a dotted underline; tapping it shows (or hides) its one-line explanation right below.
+function term(label, key) {
+  const b = el("button", { type: "button", className: "term", textContent: label });
+  b.setAttribute("aria-expanded", "false");
+  let note = null;
+  b.addEventListener("click", e => {
+    e.preventDefault();
+    if (note) { note.remove(); note = null; b.setAttribute("aria-expanded", "false"); return; }
+    const text = el("div", { className: "explain", role: "note", textContent: TERMS[key] }), row = b.closest("tr");
+    note = row ? el("tr", {}, el("td", { colSpan: row.cells.length }, text)) : text;
+    (row || b.closest(".split > div") || b.closest("label") || b.closest("p, h2, h3, .lbl") || b).after(note);
+    b.setAttribute("aria-expanded", "true");
+  });
+  return b;
 }
 
 // ---------- routing ----------
@@ -78,21 +95,23 @@ function perfCard(p, title, onPeriod) {
       ariaLabel: PERIOD_LABEL[k], onclick: () => { perfPeriod = k; onPeriod(); } })));
   if (!p) return el("div", { className: "card" }, el("h2", { textContent: title }), chips,
     el("p", { className: "muted small", textContent: "Performance appears after the next nightly price run." }));
-  const ret = p.annualized ? " a year" : "";
+  const ret = p.annualized ? " a year" : "", vs = Say.versusBlend(p);
   return el("div", { className: "card" }, el("h2", { textContent: title }), chips,
     el("p", { className: "sub", textContent: `${day(p.start)} – ${day(p.end)}${p.end_estimated ? " · latest values estimated" : ""}` }),
     p.limited ? el("p", { className: "sub warn", textContent: `Your data starts ${day(p.data_start)}, so this is measured from then, not the full ${PERIOD_LABEL[p.period].toLowerCase()}.` }) : null,
     el("div", { className: "split" },
       el("div", {}, "Value at start", el("b", { textContent: money(p.start_cents) })),
       el("div", {}, "Value now", el("b", { textContent: money(p.end_cents) })),
-      el("div", {}, "You added", el("b", { className: cls(p.added_cents), textContent: signedMoney(p.added_cents) })),
-      el("div", {}, "Markets added", el("b", { className: cls(p.gain_cents), textContent: signedMoney(p.gain_cents) })),
-      el("div", {}, "Your return" + ret, el("b", { className: cls(p.personal_return), textContent: pct(p.personal_return) })),
-      el("div", {}, "Investments' return" + ret, el("b", { className: cls(p.twr), textContent: pct(p.twr) })),
-      el("div", {}, `${p.benchmark.name}, same dates` + ret, el("b", { className: cls(p.benchmark.return), textContent: pct(p.benchmark.return) }))),
+      el("div", {}, term("You added", "you_added"), el("b", { className: cls(p.added_cents), textContent: signedMoney(p.added_cents) })),
+      el("div", {}, term("Markets added", "markets_added"), el("b", { className: cls(p.gain_cents), textContent: signedMoney(p.gain_cents) })),
+      el("div", {}, term("Your return" + ret, "your_return"), el("b", { className: cls(p.personal_return), textContent: pct(p.personal_return) })),
+      el("div", {}, term("Investments' return" + ret, "investments_return"), el("b", { className: cls(p.twr), textContent: pct(p.twr) })),
+      p.blend ? el("div", {}, term("Index funds, same mix" + ret, "blend"), el("b", { className: cls(p.blend.return), textContent: pct(p.blend.return) })) : null),
+    vs ? el("p", { className: "small", textContent: vs }) : null,
     perfChart(p.series),
-    el("p", { className: "sub", textContent: "Your return counts when you added money; the investments' return doesn't, so it compares fairly with the "
-      + p.benchmark.name + "." + (p.added_estimated_cents ? ` Includes ${money(p.added_estimated_cents)} of estimated contributions.` : "") }));
+    el("p", { className: "sub", textContent: (p.benchmark.return === null ? "" : `For reference, the ${p.benchmark.name} (all US stocks) returned ${pct(p.benchmark.return)}${ret} over the same dates. `)
+      + (vs ? "" : "A comparison with index funds in your mix appears once most of this money has fund profiles. ")
+      + (p.added_estimated_cents ? `Includes ${money(p.added_estimated_cents)} of estimated contributions.` : "") }));
 }
 
 // ---------- dashboard ----------
@@ -108,11 +127,11 @@ async function showDashboard() {
     const gp = Object.fromEntries(perf.goals.map(g => [g.goal, g]));
     $("#dashPerf").replaceChildren(d.accounts.length ? perfCard(perf.all, "Performance", showDashboard) : "");
     $("#dashGoals").replaceChildren(...(d.accounts.length ? [el("div", { className: "card" }, el("h2", { textContent: "By goal" }),
-      el("p", { className: "sub", textContent: PERIOD_LABEL[perfPeriod] + ": added · markets · your return" }),
+      el("p", { className: "sub", textContent: PERIOD_LABEL[perfPeriod] }),
       el("table", { className: "t" }, el("tbody", {}, Object.entries(goals).sort((a, b) => goalRank(a[0]) - goalRank(b[0])).map(([g, c]) => {
         const p = gp[g];
         return el("tr", {}, el("td", {}, g, p ? el("div", { className: "sub", textContent:
-            `${signedMoney(p.added_cents)} · ${signedMoney(p.gain_cents)} · ${pct(p.personal_return)}${p.annualized ? "/yr" : ""}` }) : null),
+            `You added ${signedMoney(p.added_cents)} · markets ${signedMoney(p.gain_cents)} · return ${pct(p.personal_return)}${p.annualized ? " a year" : ""}` }) : null),
           el("td", { className: "n", textContent: money(c) }));
       }))))] : []));
     showAttention(d, d.accounts.length ? loadMix() : Promise.resolve({}));
@@ -142,7 +161,7 @@ function bar(label, value, target, extra) {
   const v = Math.max(0, Math.min(100, value || 0));
   const track = el("div", { className: "track" }, el("div", { className: "fill", style: `width:${v}%` }));
   if (target !== undefined && target !== null) track.append(el("div", { className: "mark", style: `left:calc(${Math.min(100, target)}% - 1px)`, title: "Target" }));
-  return el("div", { className: "bar" }, el("div", { className: "lbl" }, el("span", { textContent: label }),
+  return el("div", { className: "bar" }, el("div", { className: "lbl" }, el("span", {}, label),
     el("span", { textContent: (extra ? extra + " · " : "") + p0(value) + (target !== undefined && target !== null ? ` · target ${p0(target)}` : "") })), track);
 }
 async function loadMix() {
@@ -152,14 +171,14 @@ async function loadMix() {
     if (ret.total_cents) {
       const t = ret.target;
       cards.push(el("div", { className: "card" }, el("h2", { textContent: "Retirement mix vs target" }),
-        t ? el("p", { className: "sub", textContent: `Target glides from ${t.stocks_start}% stocks (${t.start_year}) to ${t.stocks_end}% (${t.end_year}); this year ${p0(t.stocks)}. US is ${t.us_share}% of stocks.` }) : null,
+        t ? el("p", { className: "sub" }, term("Your target path", "target_path"), `: stocks glide from ${t.stocks_start}% stocks (${t.start_year}) to ${t.stocks_end}% (${t.end_year}); this year ${p0(t.stocks)}. US is ${t.us_share}% of stocks.`) : null,
         el("div", { className: "bars" },
           bar("Stocks", ret.mix.stocks, t && t.stocks),
-          bar("Bonds and stable value", ret.mix.bonds, null),
+          bar(term("Bonds and stable value", "stable_value"), ret.mix.bonds, null),
           bar("Cash", ret.mix.cash, null),
           t ? bar("Bonds + cash", ret.mix.bonds + ret.mix.cash, t.bonds_cash) : null,
           ret.us_pct_of_stocks !== null ? bar("US share of stocks", ret.us_pct_of_stocks, t && t.us_share) : null,
-          ret.mix.unknown > 0.5 ? bar("No profile yet", ret.mix.unknown, null) : null),
+          ret.mix.unknown > 0.5 ? bar(term("No profile yet", "profile"), ret.mix.unknown, null) : null),
         ret.flags.length ? el("ul", { className: "flags" }, ret.flags.map(f => el("li", { textContent: f }))) : el("p", { className: "small pos", textContent: "Within 5 points of target." }),
         el("a", { href: "#holdings/goal:Retirement", className: "more", textContent: "See funds and what's inside ›" })));
     }
@@ -169,13 +188,13 @@ async function loadMix() {
         el("div", { className: "bars" }, all.regions.map(r => bar(r.label, r.pct)),
           all.china_pct > 0.5 ? bar("…of which China", all.china_pct) : null,
           all.region_unknown_pct > 0.5 ? bar("Region not known yet", all.region_unknown_pct) : null),
-        el("h2", { textContent: "Concentration", style: "margin-top:1rem" }),
+        el("h2", { style: "margin-top:1rem" }, term("Concentration", "concentration")),
         el("table", { className: "t" }, el("tbody", {},
           el("tr", {}, el("td", { textContent: "Employer stock (vested)" }), el("td", { className: "n", textContent: p0(all.employer_pct) })),
           all.largest.map(s => el("tr", {}, el("td", {}, "Largest: " + s.name, s.ticker ? el("span", { className: "tag", textContent: s.ticker }) : null), el("td", { className: "n", textContent: p0(s.pct) }))))),
         el("p", { className: "sub", textContent: "Index funds hold hundreds of companies, so a large share in one fund isn't the same risk as one company." }),
         all.flags.length ? el("ul", { className: "flags" }, all.flags.map(f => el("li", { textContent: f }))) : null,
-        all.unprofiled.length ? el("p", { className: "sub", textContent: `No profile yet: ${all.unprofiled.slice(0, 6).join(", ")}${all.unprofiled.length > 6 ? "…" : ""}. Add them under More → Prices.` }) : null,
+        all.unprofiled.length ? el("p", { className: "sub", textContent: `No profile yet: ${all.unprofiled.slice(0, 6).join(", ")}${all.unprofiled.length > 6 ? "…" : ""}. Tap "See all funds" to add them.` }) : null,
         el("a", { href: "#holdings/all", className: "more", textContent: "See all funds ›" })));
     }
     $("#dashMix").replaceChildren(...cards);
@@ -273,7 +292,7 @@ async function showAccount(id) {
 const CATEGORIES = ["US large cap", "US small/mid cap", "US total market", "International developed", "Emerging markets", "Global stocks",
   "Target-date / balanced", "Bonds", "Stable value", "Cash / money market", "Single stock", "Other"];
 const usd0 = c => usd.format(Math.round(c / 100));
-const hrow = (label, value, cls = "") => el("tr", { className: cls }, el("td", { textContent: label }), el("td", { className: "n", textContent: value }));
+const hrow = (label, value, cls = "") => el("tr", { className: cls }, el("td", {}, label), el("td", { className: "n", textContent: value }));
 async function showHoldings(scope) {
   scope = decodeURIComponent(scope || "goal:Retirement");
   const box = $("#holdingsBody");
@@ -303,6 +322,9 @@ async function showHoldings(scope) {
         hrow(`${w.label} · ${w.tax_treatment}`, usd0(w.cents))))) : null,
       el("p", { className: "sub", textContent: "Exchanging funds inside a 401(k), 403(b), TSP or IRA doesn't create a tax bill; selling in a taxable account can. Target-date funds rebalance themselves." })));
   }
+  const bare = d.funds.filter(f => !f.profiled);
+  if (bare.length) cards.unshift(el("div", { className: "card" }, el("h2", {}, `${bare.length} fund${bare.length === 1 ? " needs" : "s need"} a `, term("profile", "profile")),
+    el("ul", { className: "todo" }, bare.map(f => el("li", {}, el("a", { href: "#profile/" + f.id }, el("span", { textContent: f.name }), el("span", { textContent: "›", ariaHidden: "true" })))))));
   cards.push(el("div", { className: "card" }, el("h2", { textContent: `Funds (${d.funds.length})` }),
     el("ul", { className: "list" }, d.funds.map(f => el("li", {}, el("a", { href: "#profile/" + f.id, className: "row-link" },
       el("div", { className: "row-main" },
@@ -677,7 +699,7 @@ function showHow(state, key, ...kids) {
   d.addEventListener("toggle", () => { state[key] = d.open; });
   return d;
 }
-const line = (label, value, cls = "") => el("tr", { className: cls }, el("td", { textContent: label }), el("td", { className: "n", textContent: value }));
+const line = (label, value, cls = "") => el("tr", { className: cls }, el("td", {}, label), el("td", { className: "n", textContent: value }));
 
 async function showGoals() {
   const box = $("#goalsBody");
@@ -700,8 +722,8 @@ function retirementCard(G) {
     const rent = r.rent, say = Say.retirementHeadline(r, JSON.stringify(G.work) !== JSON.stringify(G.settings.retirement));
     body.replaceChildren(
       el("p", { className: "lead", textContent: say.lead }), el("p", { className: "leadmore", textContent: say.more }), fundedBar(b.funded, !say.ok),
-      el("p", { className: "sub", textContent: `${dollars0(b.projected)} expected, ${dollars0(r.need)} needed (${pct0(b.funded)} funded). ` +
-        `Weaker returns ${pct0(r.cases.low.funded)}, stronger ${pct0(r.cases.high.funded)}. In today's dollars.` }),
+      el("p", { className: "sub" }, `${dollars0(b.projected)} expected, ${dollars0(r.need)} needed (${pct0(b.funded)} `, term("funded", "funded"), "). ",
+        term("Weaker returns", "weaker_returns"), ` ${pct0(r.cases.low.funded)}, stronger ${pct0(r.cases.high.funded)}. In `, term("today's dollars", "todays_dollars"), "."),
       showHow(G.open, "retirement",
       el("h3", { textContent: "What you'll need in January " + r.retire }),
       el("table", { className: "t" }, el("tbody", {},
@@ -739,8 +761,8 @@ function retirementCard(G) {
     slider("Spending a year", W.spend, { min: 40000, max: 250000, step: 5000, fmt: dollars0 }, set("spend")),
     slider("Retire in January of", W.retire_year, { min: G.year + 1, max: G.year + 35, step: 1, fmt: v => String(v) }, set("retire_year")),
     slider("Saving a year", contribNow, { min: 0, max: 150000, step: 1000, fmt: dollars0 }, set("contrib")),
-    slider("Withdrawal rate", W.withdrawal_rate, { min: 3, max: 5.5, step: 0.25, fmt: v => v + "%" }, set("withdrawal_rate")),
-    slider("Stock return after inflation", W.stock_real, { min: 2, max: 8, step: 0.5, fmt: v => v + "%" }, set("stock_real")));
+    slider(term("Withdrawal rate", "withdrawal_rate"), W.withdrawal_rate, { min: 3, max: 5.5, step: 0.25, fmt: v => v + "%" }, set("withdrawal_rate")),
+    slider(term("Stock return after inflation", "real_return"), W.stock_real, { min: 2, max: 8, step: 0.5, fmt: v => v + "%" }, set("stock_real")));
   const edit = me && me.canEdit, msg = el("p", { className: "msg", role: "status" });
   const saved = G.scenarios.length ? el("div", { className: "chips" }, G.scenarios.map(sc => el("button", { type: "button", textContent: sc.name, title: "Load",
     onclick: () => { Object.assign(G.work, sc.data); renderGoals(); } }))) : null;
@@ -838,13 +860,13 @@ function settingsCard(G) {
 const bm = c => usd.format(Math.round((c || 0) / 100));
 const bm2 = c => (c < 0 ? "−" : "") + usd2.format(Math.abs(c || 0) / 100).replace(/(\.\d\d)\d+$/, "$1");
 const shortDay = d => new Date(d + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-const btr = (label, a, b, cls = "") => el("tr", { className: cls }, el("td", { textContent: label }), el("td", { className: "n", textContent: a }), el("td", { className: "n muted", textContent: b }));
+const btr = (label, a, b, cls = "") => el("tr", { className: cls }, el("td", {}, label), el("td", { className: "n", textContent: a }), el("td", { className: "n muted", textContent: b }));
 function meter(spent, plan) {
   const f = plan > 0 ? spent / plan : 0;
   return el("div", { className: "bar" }, el("div", { className: "track" }, el("div", { className: "fill" + (f > 1 ? " warn" : ""), style: `width:${Math.min(100, f * 100)}%` })));
 }
 function kindTable(plan, actual, title) {
-  const rows = [["income", "Income"], ["fixed", "Fixed bills"], ["annual", "Annual & lumpy"], ["savings", "Savings"], ["flexible", "Flexible spending"]];
+  const rows = [["income", "Income"], ["fixed", "Fixed bills"], ["annual", term("Annual & lumpy", "annual")], ["savings", "Savings"], ["flexible", term("Flexible spending", "flexible")]];
   return el("table", { className: "t" }, el("thead", {}, el("tr", {}, el("th", { textContent: title || "" }), el("th", { className: "n", textContent: "Actual" }), el("th", { className: "n", textContent: "Plan" }))),
     el("tbody", {}, rows.map(([k, l]) => btr(l, bm(actual[k]), bm(plan[k]))),
       btr("Left over (income − everything)", bm(actual.net), bm(plan.income - plan.fixed - plan.annual - plan.savings - plan.flexible), "strong")));
@@ -854,11 +876,12 @@ async function showBudget() {
   const box = $("#budgetBody");
   let d; try { d = await api("/api/budget/summary"); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
   const w = d.week, edit = me && me.canEdit;
-  const nav = el("div", { className: "chips" },
-    el("a", { className: "chip", href: "#bperiod/week", textContent: "Week" }), el("a", { className: "chip", href: "#bperiod/month", textContent: "Month" }),
-    el("a", { className: "chip", href: "#bperiod/year", textContent: "Year" }), el("a", { className: "chip", href: "#btxns", textContent: "Transactions" }),
-    edit ? el("a", { className: "chip", href: "#bupload", textContent: "Upload" }) : null, edit ? el("a", { className: "chip", href: "#badd", textContent: "+ Add" }) : null,
-    el("a", { className: "chip", href: "#bplan", textContent: "Plan" }));
+  const chip = (href, textContent) => el("a", { className: "chip", href, textContent });
+  const extra = el("div", { className: "chips", hidden: true }, chip("#badd", "Add a transaction"), chip("#bupload", "Upload a file"));
+  const more = edit ? el("button", { type: "button", textContent: "More", onclick: () => {
+    extra.hidden = !extra.hidden; more.setAttribute("aria-expanded", String(!extra.hidden)); more.classList.toggle("on", !extra.hidden); } }) : null;
+  if (more) more.setAttribute("aria-expanded", "false");
+  const nav = el("div", {}, el("div", { className: "chips" }, chip("#btxns", "Transactions"), chip("#bperiod/month", "Reports"), chip("#bplan", "Plan"), more), edit ? extra : null);
   if (!d.count && !d.allowance_cents) {
     box.replaceChildren(nav, el("div", { className: "card" }, el("h2", { textContent: "Set up your budget" }),
       el("p", { textContent: "1. Plan: set your weekly allowance for flexible spending, and monthly amounts for paychecks, fixed bills and savings." }),
@@ -929,10 +952,11 @@ async function showBPeriod(arg) {
   const byCat = Object.entries(d.actual.byCategory).map(([id, v]) => ({ c: cats.get(+id) || { name: "Uncategorized", kind: "flexible" }, v, plan: d.plan.byCategory[id] || 0 }))
     .sort((a, b) => b.v - a.v);
   const cards = [el("div", { className: "card" }, el("h2", { textContent: "Plan vs actual" }), kindTable(d.plan, d.actual))];
-  if (period === "week") cards.push(el("div", { className: "card" }, el("h2", { textContent: "Weekly allowance" }),
+  if (period === "week") cards.push(el("div", { className: "card" }, el("h2", {}, term("Weekly allowance", "allowance")),
     el("p", { className: "big", textContent: `${bm(d.actual.flexible)} of ${bm(d.allowance_cents)}` }), meter(d.actual.flexible, d.allowance_cents)));
   if (d.weeks) cards.push(el("div", { className: "card" }, el("h2", { textContent: "Flexible spending by week" }),
-    el("table", { className: "t" }, el("tbody", {}, d.weeks.map(w => btr(`${shortDay(w.start)} – ${shortDay(w.end)}`, bm(w.spent), "of " + bm(d.allowance_cents)))))));
+    el("table", { className: "t" }, el("tbody", {}, d.weeks.map(w => btr(`${shortDay(w.start)} – ${shortDay(w.end)}${w.open ? " (so far)" : ""}`, bm(w.spent), "of " + bm(d.allowance_cents))))),
+    el("p", { className: "sub", textContent: "Whole Sunday–Saturday weeks, so the first and last can include days from the month before or after." })));
   if (d.months) cards.push(el("div", { className: "card" }, el("h2", { textContent: "By month" }),
     el("table", { className: "t" }, el("thead", {}, el("tr", {}, ["", "Income", "Spent", "Saved", "Left over"].map((h, i) => el("th", { className: i ? "n" : "", textContent: h })))),
       el("tbody", {}, d.months.map(m => el("tr", {}, el("td", { textContent: new Date(m.month + "-01T00:00:00Z").toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }) }),

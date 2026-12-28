@@ -4,18 +4,40 @@ import { FLOW_SIGN } from "./lists.js";
 
 export const PERIODS = ["1M", "3M", "YTD", "1Y", "ALL"];
 export const BENCHMARK = { symbol: "SPY", name: "S&P 500" };
+// A fairer yardstick: index funds in the same split of US stocks, international stocks, bonds and cash as the accounts being measured.
+export const BLEND = { us: "VTI", intl: "VXUS", bonds: "BND", cash: "BIL" };
 const D = s => new Date(s + "T12:00:00Z");
 const iso = d => d.toISOString().slice(0, 10);
 const days = (a, b) => (D(b) - D(a)) / 86400000;
 
 export function periodStart(period, end, first) {
-  const d = D(end);
-  if (period === "1M") d.setUTCMonth(d.getUTCMonth() - 1);
-  else if (period === "3M") d.setUTCMonth(d.getUTCMonth() - 3);
-  else if (period === "1Y") d.setUTCFullYear(d.getUTCFullYear() - 1);
-  else if (period === "YTD") return `${d.getUTCFullYear() - 1}-12-31`;
-  else return first;
-  return iso(d);
+  if (period === "YTD") return `${+end.slice(0, 4) - 1}-12-31`;
+  const back = { "1M": 1, "3M": 3, "1Y": 12 }[period];
+  if (!back) return first;
+  // Same day of the month, or that month's last day when it's shorter (Mar 31 → Feb 28, not Mar 3).
+  const [y, m, d] = end.split("-").map(Number), last = new Date(Date.UTC(y, m - back, 0)).getUTCDate();
+  return iso(new Date(Date.UTC(y, m - 1 - back, Math.min(d, last), 12)));
+}
+
+/** Blend weights (adding to 1) from computeMix() totals, or null when under half the money has a fund profile. */
+export function blendWeights(m) {
+  const known = m.stocks + m.bonds + m.cash;
+  if (!(m.total > 0) || known < m.total / 2) return null;
+  const reg = Object.values(m.regions).reduce((a, b) => a + b, 0), us = reg > 0 ? m.regions.us / reg : 1;   // no region data: treated as US
+  return { us: m.stocks * us / known, intl: m.stocks * (1 - us) / known, bonds: m.bonds / known, cash: m.cash / known };
+}
+
+/** Level of a blend, rebalanced daily, on each date; null from the first date a needed price is missing. price(symbol, date) → adj or null. */
+export function blendLevels(weights, dates, price) {
+  const parts = Object.entries(weights).filter(([, w]) => w > 0.0005), out = new Map();
+  let level = 1, prev = null;
+  for (const d of dates) {
+    const now = parts.map(([k]) => price(BLEND[k], d));
+    if (now.some(p => !p)) { if (prev) break; continue; }
+    if (prev) level *= 1 + parts.reduce((t, [, w], i) => t + w * (now[i] / prev[i] - 1), 0);
+    prev = now; out.set(d, level);
+  }
+  return out;
 }
 
 export const signed = f => (FLOW_SIGN[f.type] || 0) * f.amount_cents;
@@ -78,7 +100,7 @@ export function dataStart(parts, share = 0.9) {
  * values: [{date, value_cents, estimated}] ascending; flows: [{date, cents (signed), estimated}]; bench(date) -> adj price or null.
  * Returns null when there is no value in the period.
  */
-export function computePerf({ values, flows, period, bench, floor = null }) {
+export function computePerf({ values, flows, period, bench, floor = null, blend = null }) {
   if (!values.length) return null;
   const end = values[values.length - 1].date;
   const asked = periodStart(period, end, values[0].date);
@@ -111,6 +133,7 @@ export function computePerf({ values, flows, period, bench, floor = null }) {
   const twrPeriod = ok && span > 0 ? twr - 1 : null;
   const b0 = bench && bench(s.date), b1 = bench && bench(e.date);
   const benchPeriod = b0 && b1 ? b1 / b0 - 1 : null;
+  const l0 = blend && blend.levels.get(s.date), l1 = blend && blend.levels.get(e.date);
   const ann = r => (r === null ? null : annual ? Math.pow(1 + r, 365 / span) - 1 : r);
 
   // Chart: value and money put in (start value + net additions), at most ~120 points.
@@ -129,6 +152,7 @@ export function computePerf({ values, flows, period, bench, floor = null }) {
     personal_return: mw,
     twr: ann(twrPeriod),
     benchmark: { ...BENCHMARK, return: ann(benchPeriod) },
+    blend: l0 && l1 ? { return: ann(l1 / l0 - 1), weights: Object.fromEntries(Object.entries(blend.weights).map(([k, w]) => [k, Math.round(w * 100)])) } : null,
     series,
   };
 }

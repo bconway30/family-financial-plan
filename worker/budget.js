@@ -76,16 +76,18 @@ export async function summary(env, today) {
   };
 }
 
-export async function periodView(env, period, date) {
+export async function periodView(env, period, date, today = null) {
   await ensureSetup(env);
   const cats = await categories(env), p = await plan(env), r = B.range(period, date);
-  const t = await txnsIn(env, r.start, r.end);
+  // The month's week list shows whole Sunday-Saturday weeks, so each compares fairly with the weekly allowance.
+  const wide = period === "month" ? await txnsIn(env, B.weekStart(r.start), B.addDays(B.weekStart(r.end), 6)) : null;
+  const t = wide ? wide.filter(x => x.date >= r.start && x.date <= r.end) : await txnsIn(env, r.start, r.end);
   const months = period === "year" ? Array.from({ length: 12 }, (_, i) => {
     const s = `${date.slice(0, 4)}-${String(i + 1).padStart(2, "0")}-01`, e = B.monthEnd(s);
     return { month: s.slice(0, 7), plan: B.planFor(cats, p.allowance_cents, s, e), actual: B.actualFor(t.filter(x => x.date >= s && x.date <= e), cats) };
   }) : null;
-  const weeks = period === "month" ? (() => { const out = []; for (let s = B.weekStart(r.start); s <= r.end; s = B.addDays(s, 7)) {
-    const e = B.addDays(s, 6); out.push({ start: s, end: e, spent: B.actualFor(t.filter(x => x.date >= s && x.date <= e), cats).flexible }); } return out; })() : null;
+  const weeks = period === "month" ? (() => { const out = []; for (let s = B.weekStart(r.start); s <= r.end && !(today && s > today); s = B.addDays(s, 7)) {
+    const e = B.addDays(s, 6); out.push({ start: s, end: e, spent: B.actualFor(wide.filter(x => x.date >= s && x.date <= e), cats).flexible, open: !!today && e >= today }); } return out; })() : null;
   return { period, ...r, allowance_cents: p.allowance_cents, categories: cats, plan: B.planFor(cats, p.allowance_cents, r.start, r.end),
     actual: B.actualFor(t, cats), transactions: period === "year" ? [] : t, months, weeks };
 }
