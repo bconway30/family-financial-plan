@@ -80,12 +80,18 @@ test("runSync: claims once, stores only the sealed URL, imports posted transacti
   const s3 = await runSync({ q, setupToken: "", fetcher: bank.fetcher, log: () => {} });
   assert.equal(s3.last_status, "error"); assert.match(s3.errors[0], /missing/);
 
+  // A CSV of older history that overlaps synced days: synced rows are skipped, older ones added.
+  const csv = await importTxns(env, { account: "Example Bank Everyday Checking", txns: [
+    { date: "2026-12-20", description: "SAMPLE GROCER #12", amount_cents: -5421 }, { date: "2026-12-21", description: "Example card autopay", amount_cents: -50000 },
+    { date: "2026-09-02", description: "OLDER PURCHASE", amount_cents: -3300 }] }, true);
+  assert.equal(csv.already_synced, 2); assert.equal(csv.saved, 1);
+
   // Status, rename (labels follow), and no numbers in names.
   const st = await syncStatus(env);
   assert.equal(st.connected, true); assert.equal(st.accounts.length, 2); assert.equal(st.accounts.find(a => a.id === "ACT-1").txns, 2);
   assert.ok((await renameSyncAccount(env, "ACT-1", { label: "Card 9999" })).error);
   assert.ok((await renameSyncAccount(env, "ACT-1", { label: "USAA checking" })).ok);
-  assert.equal(env.DB.raw.prepare("SELECT COUNT(*) n FROM transactions WHERE account_label = 'USAA checking'").get().n, 2);
+  assert.equal(env.DB.raw.prepare("SELECT COUNT(*) n FROM transactions WHERE account_label = 'USAA checking'").get().n, 4, "synced and CSV rows both follow the rename");
   assert.equal((await renameSyncAccount(env, "nope", { label: "X" })).status, 404);
 });
 

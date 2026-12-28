@@ -112,7 +112,18 @@ export async function importTxns(env, body, commit) {
     const part = keyed.slice(i, i + 90);
     for (const r of (await env.DB.prepare(`SELECT dedupe_key FROM transactions WHERE dedupe_key IN (${part.map(() => "?").join(",")})`).bind(...part.map(t => t.dedupe_key)).all()).results) existing.add(r.dedupe_key);
   }
-  const fresh = keyed.filter(t => !existing.has(t.dedupe_key));
+  let fresh = keyed.filter(t => !existing.has(t.dedupe_key));
+  // Skip rows the bank sync already brought in for this account (same date and amount), so a CSV for older history can
+  // overlap the synced months safely. Counted, so two real same-day, same-amount purchases still both land once each.
+  let synced = 0;
+  if (fresh.length) {
+    const lo = fresh.reduce((m, t) => (t.date < m ? t.date : m), "9999"), hi = fresh.reduce((m, t) => (t.date > m ? t.date : m), "0000");
+    const have = (await env.DB.prepare("SELECT date, amount_cents FROM transactions WHERE source = 'sync' AND lower(account_label) = lower(?) AND date BETWEEN ? AND ?")
+      .bind(account, lo, hi).all()).results;
+    const counts = new Map();
+    for (const h of have) { const k = h.date + "|" + h.amount_cents; counts.set(k, (counts.get(k) || 0) + 1); }
+    fresh = fresh.filter(t => { const k = t.date + "|" + t.amount_cents; if (counts.get(k)) { counts.set(k, counts.get(k) - 1); synced++; return false; } return true; });
+  }
   const cats = await categories(env), rl = await rules(env);
   for (const t of fresh) t.category_id = categorize(t, rl, cats);
   if (commit && fresh.length) {
@@ -121,7 +132,7 @@ export async function importTxns(env, body, commit) {
        VALUES (?, 'csv', ?, ?, ?, ?, ?, ?, 0)`).bind(account, t.dedupe_key, t.date, t.description, t.amount_cents, t.category_id, t.bank_category)));
   }
   const dates = fresh.map(t => t.date).sort();
-  return { account, new: fresh.length, duplicates: keyed.length - fresh.length, pending_skipped: clean.length - keyed.length,
+  return { account, new: fresh.length, duplicates: keyed.length - fresh.length - synced, already_synced: synced, pending_skipped: clean.length - keyed.length,
     categorized: fresh.filter(t => t.category_id).length, first: dates[0] || null, last: dates[dates.length - 1] || null, saved: commit ? fresh.length : 0 };
 }
 
@@ -212,6 +223,6 @@ export async function renameSyncAccount(env, id, b) {
   const a = await env.DB.prepare("SELECT label FROM sync_accounts WHERE sfin_id = ?").bind(id).first();
   if (!a) return { status: 404 };
   await env.DB.batch([env.DB.prepare("UPDATE sync_accounts SET label = ? WHERE sfin_id = ?").bind(label, id),
-    env.DB.prepare("UPDATE transactions SET account_label = ? WHERE dedupe_key LIKE ?").bind(label, `sync|${id}|%`)]);
+    env.DB.prepare("UPDATE transactions SET account_label = ? WHERE dedupe_key LIKE ? OR account_label = ?").bind(label, `sync|${id}|%`, a.label)]);   // CSV rows under the old name follow
   return { ok: true };
 }
