@@ -16,6 +16,7 @@ const SET = { errlist: [], connections: [{ conn_id: "c1", name: "Example Bank", 
       { id: "T3", posted: 0, amount: "-9.99", description: "PENDING THING", pending: true },
       { id: "T4", posted: unix("2026-12-22"), amount: "-12.00", description: "SAMPLE CAFE" }] }] };
 
+let extra = [];
 function fakeBank() {
   const calls = [];
   const fetcher = async (url, opt = {}) => {
@@ -24,7 +25,10 @@ function fakeBank() {
       ? new Response("https://user:pa%24s@bridge.example/simplefin") : new Response("", { status: 403 });
     if (url.startsWith("https://bridge.example/simplefin/accounts?version=2&start-date=")) {
       assert.equal(opt.headers.authorization, "Basic " + Buffer.from("user:pa$s").toString("base64"));
-      return new Response(JSON.stringify(SET), { headers: { "content-type": "application/json" } });
+      const only = [...new URL(url).searchParams.getAll("account")];
+      const set = { ...SET, errlist: [{ code: "x", msg: "Requested date range exceeds limit of 90 days and was capped." }],
+        accounts: SET.accounts.concat(extra).filter(a => !only.length || only.includes(a.id)) };
+      return new Response(JSON.stringify(set), { headers: { "content-type": "application/json" } });
     }
     return new Response("", { status: 404 });
   };
@@ -51,6 +55,7 @@ test("runSync: claims once, stores only the sealed URL, imports posted transacti
   const bank = fakeBank(), logs = [];
   const s1 = await runSync({ q, setupToken: token, fetcher: bank.fetcher, log: m => logs.push(m), now: Date.parse("2026-12-28T11:00:00Z") });
   assert.equal(s1.last_status, "ok"); assert.equal(s1.added, 2); assert.equal(s1.skipped_uploaded, 1);
+  assert.ok(bank.calls.some(c => c.url.includes("start-date=" + Math.floor((Date.parse("2026-12-28T11:00:00Z") - 89 * 86400e3) / 1000))), "first pull: 89 days");
   const raw = JSON.stringify(env.DB.raw.prepare("SELECT data FROM sync_state").get());
   assert.ok(!raw.includes("pa%24s") && !raw.includes("bridge.example/simplefin"), "access URL is stored sealed");
   assert.ok(!logs.join(" ").includes("pa%24s"));
@@ -63,13 +68,21 @@ test("runSync: claims once, stores only the sealed URL, imports posted transacti
   const s2 = await runSync({ q, setupToken: token, fetcher: bank.fetcher, now: Date.parse("2026-12-29T11:00:00Z") });
   assert.equal(s2.last_status, "ok"); assert.equal(s2.added, 0);
   assert.equal(bank.calls.filter(c => c.url.includes("/claim/")).length, 1);
+  // A card added in SimpleFIN later: next run pulls its full history (account-only request), not just the last week.
+  extra = [{ id: "ACT-2", name: "Rewards Card", conn_id: "c1", currency: "USD", balance: "0", "balance-date": 0,
+    transactions: [{ id: "N1", posted: unix("2026-10-15"), amount: "-20.00", description: "OLD PURCHASE" }, { id: "N2", posted: unix("2026-12-28"), amount: "-5.00", description: "NEW PURCHASE" }] }];
+  const s4 = await runSync({ q, setupToken: token, fetcher: bank.fetcher, log: () => {}, now: Date.parse("2026-12-30T11:00:00Z") });
+  assert.equal(s4.last_status, "ok", "the 90-day cap notice isn't treated as a problem"); assert.equal(s4.added, 2);
+  assert.ok(bank.calls.some(c => c.url.includes("&account=ACT-2")));
+  assert.equal(env.DB.raw.prepare("SELECT account_label FROM transactions WHERE description = 'OLD PURCHASE'").get().account_label, "Example Bank Rewards Card");
+  extra = [];
   // Without the GitHub secret the saved connection can't be opened, and it says so.
   const s3 = await runSync({ q, setupToken: "", fetcher: bank.fetcher, log: () => {} });
   assert.equal(s3.last_status, "error"); assert.match(s3.errors[0], /missing/);
 
   // Status, rename (labels follow), and no numbers in names.
   const st = await syncStatus(env);
-  assert.equal(st.connected, true); assert.equal(st.accounts.length, 1); assert.equal(st.accounts[0].txns, 2);
+  assert.equal(st.connected, true); assert.equal(st.accounts.length, 2); assert.equal(st.accounts.find(a => a.id === "ACT-1").txns, 2);
   assert.ok((await renameSyncAccount(env, "ACT-1", { label: "Card 9999" })).error);
   assert.ok((await renameSyncAccount(env, "ACT-1", { label: "USAA checking" })).ok);
   assert.equal(env.DB.raw.prepare("SELECT COUNT(*) n FROM transactions WHERE account_label = 'USAA checking'").get().n, 2);
