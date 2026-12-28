@@ -1,4 +1,4 @@
-// Budget math shared by the browser and the tests. Weeks run Monday to Sunday. Amounts are cents; negative = money out.
+// Budget math shared by the browser and the tests. Weeks run Sunday to Saturday. Amounts are cents; negative = money out.
 export const KINDS = ["income", "fixed", "flexible", "annual", "savings", "transfer", "ignore"];
 export const KIND_LABEL = { income: "Income", fixed: "Fixed bills", flexible: "Flexible spending", annual: "Annual & lumpy", savings: "Savings",
   transfer: "Transfers (not counted)", ignore: "Not counted" };
@@ -7,7 +7,7 @@ export const PLANNED = ["income", "fixed", "annual", "savings"];   // kinds with
 const D = s => new Date(s + "T00:00:00Z");
 export const iso = d => d.toISOString().slice(0, 10);
 export function addDays(s, n) { const d = D(s); d.setUTCDate(d.getUTCDate() + n); return iso(d); }
-export function weekStart(s) { const d = D(s); const k = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - k); return iso(d); }
+export function weekStart(s) { const d = D(s); d.setUTCDate(d.getUTCDate() - d.getUTCDay()); return iso(d); }   // Sunday
 export function monthStart(s) { return s.slice(0, 7) + "-01"; }
 export function monthEnd(s) { const d = D(monthStart(s)); d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(0); return iso(d); }
 export const daysBetween = (a, b) => Math.round((D(b) - D(a)) / 86400000);

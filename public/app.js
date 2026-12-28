@@ -997,7 +997,7 @@ async function showBPlan() {
   box.addEventListener("input", () => { tot.textContent = totals(); });
   box.replaceChildren(
     el("div", { className: "card" }, el("h2", { textContent: "Weekly allowance" }),
-      el("p", { className: "sub", textContent: "One amount for all flexible spending (groceries, dining, shopping…), Monday to Sunday." }),
+      el("p", { className: "sub", textContent: "One amount for all flexible spending (groceries, dining, shopping…), Sunday to Saturday." }),
       el("label", {}, "Per week ($)", allow), tot),
     el("div", { className: "card" }, el("h2", { textContent: "Categories and plan" }),
       el("div", { className: "chips" }, ["Per year", "Per month"].map((t, i) => el("button", { type: "button", className: (i === 0) === annual ? "on" : "",
