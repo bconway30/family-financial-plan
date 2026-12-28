@@ -8,6 +8,11 @@
 //              GET /api/mix?scope=all|goal:<g>  any signed-in user (mix vs target, regions, concentration)
 //              PUT /api/securities/<id>/profile admin or editor (a fund's stocks/bonds/cash and regions)
 //              POST /api/profiles[?dry=1]      admin or editor (many profiles from an upload's Profiles sheet)
+//              GET /api/budget/summary[?date]  this week's allowance, month and year to date vs plan, 12-week trend
+//              GET /api/budget/period?period=week|month|year&date  plan vs actual and transactions for one period
+//              GET /api/budget/transactions?start&end&category&uncategorized=1
+//              POST /api/budget/import[?dry=1], POST /api/budget/transactions, PUT|DELETE /api/budget/transactions/<id>,
+//              PUT /api/budget/plan, PUT /api/budget/categories   admin or editor
 //              GET /api/holdings?scope=goal:X|all   every fund, look-through by asset class, gap to target
 //              GET /api/goals                  inputs for the Goals tab (balances, contributions, settings, scenarios)
 //              PUT /api/goals/<section>        admin or editor (retirement, rental, social_security, college settings)
@@ -26,8 +31,9 @@ import * as U from "./users.js";
 import * as I from "./importer.js";
 import * as G from "./goals.js";
 import { holdingsView } from "./holdings.js";
+import * as BG from "./budget.js";
 import * as Q from "./accounts.js";
-import { samplePayload, SAMPLE_SCHEDULE, SAMPLE_PLAN } from "./sample.js";
+import { samplePayload, SAMPLE_SCHEDULE, SAMPLE_PLAN, SAMPLE_BUDGET_PLAN, sampleBudgetTxns } from "./sample.js";
 import { validFeed } from "./pricing.js";
 import * as S from "./schedules.js";
 
@@ -134,6 +140,33 @@ async function api(req, env, url, user) {
     const scope = url.searchParams.get("scope") || "all";
     if (!/^(all|goal:[\w ()\-]{1,40})$/.test(scope)) return json({ error: "bad_scope" }, 400);
     return json(await Q.mixView(env, scope));
+  }
+  if (path.startsWith("/api/budget/")) {
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+    const dateArg = d => (/^\d{4}-\d{2}-\d{2}$/.test(d || "") ? d : today);
+    const sp = url.searchParams, edit = U.canEdit(user.role), body = async () => (await readJson(req, MAX_IMPORT)) || {};
+    const out = r => r.error ? json({ error: "invalid", message: r.error }, 400) : r.status === 404 ? json({ error: "not_found" }, 404) : json(r);
+    if (path === "/api/budget/summary" && method === "GET") return json(await BG.summary(env, dateArg(sp.get("date"))));
+    if (path === "/api/budget/period" && method === "GET") {
+      const period = sp.get("period");
+      if (!["week", "month", "year"].includes(period)) return json({ error: "bad_request" }, 400);
+      return json(await BG.periodView(env, period, dateArg(sp.get("date"))));
+    }
+    if (path === "/api/budget/transactions" && method === "GET") {
+      await BG.ensureSetup(env);
+      const q = { start: /^\d{4}-\d{2}-\d{2}$/.test(sp.get("start") || "") ? sp.get("start") : null, end: /^\d{4}-\d{2}-\d{2}$/.test(sp.get("end") || "") ? sp.get("end") : null,
+        uncategorized: sp.get("uncategorized") === "1", category: /^\d{1,9}$/.test(sp.get("category") || "") ? sp.get("category") : null };
+      return json({ ...(await BG.listTxns(env, q)), categories: await BG.categories(env) });
+    }
+    if (!edit) return json({ error: "forbidden" }, 403);
+    if (path === "/api/budget/import" && method === "POST") return out(await BG.importTxns(env, await body(), sp.get("dry") !== "1"));
+    if (path === "/api/budget/transactions" && method === "POST") return out(await BG.addManual(env, await body()));
+    if (path === "/api/budget/plan" && method === "PUT") return out(await BG.savePlan(env, await body()));
+    if (path === "/api/budget/categories" && method === "PUT") return out(await BG.saveCategories(env, (await body()).categories));
+    const tm = path.match(/^\/api\/budget\/transactions\/(\d{1,9})$/);
+    if (tm && method === "PUT") return out(await BG.updateTxn(env, Number(tm[1]), await body()));
+    if (tm && method === "DELETE") return out(await BG.deleteTxn(env, Number(tm[1])));
+    return json({ error: "not_found" }, 404);
   }
   if (path === "/api/holdings" && method === "GET") {
     const scope = url.searchParams.get("scope") || "goal:Retirement";
@@ -259,6 +292,13 @@ async function api(req, env, url, user) {
     await env.DB.prepare(`INSERT INTO payday_schedules (account_id, frequency, first_date, employee_cents, employer_cents, notes)
       SELECT id, ?, ?, ?, ?, 'Made-up sample' FROM accounts WHERE label = ?`).bind(sc.frequency, sc.first_date, sc.employee_cents, sc.employer_cents, sc.account).run();
     for (const [section, data] of Object.entries(SAMPLE_PLAN)) await G.saveSettings(env, section, data);
+    await BG.ensureSetup(env);
+    await BG.savePlan(env, { allowance_cents: SAMPLE_BUDGET_PLAN.allowance_cents });
+    await env.DB.batch(Object.entries(SAMPLE_BUDGET_PLAN.monthly).map(([n, c]) => env.DB.prepare("UPDATE budget_categories SET monthly_cents = ? WHERE name = ?").bind(c, n)));
+    await env.DB.batch([["sample mortgage", "Mortgage"], ["sample electric", "Electric"], ["sample auto home insurance", "Life insurance"], ["sample wireless", "Cable & internet"],
+      ["transfer to sample brokerage", "Savings & investing"], ["sample 529", "529 contributions"], ["sample employer payroll", "Paychecks"],
+      ["sample streaming", "Subscriptions"], ["sample kids", "General & misc"]].map(([p, c]) => env.DB.prepare("INSERT OR IGNORE INTO budget_rules (pattern, category_id) SELECT ?, id FROM budget_categories WHERE name = ?").bind(p, c)));
+    for (const [account, txns] of sampleBudgetTxns()) await BG.importTxns(env, { account, txns }, true);
     return json({ ok: true, accounts: v.accounts.length, snapshots: v.snapshots.length, contributions: v.flows.length });
   }
 

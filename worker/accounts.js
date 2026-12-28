@@ -71,7 +71,7 @@ export async function deleteSnapshot(env, id) {
 }
 
 export async function wipeData(env) {
-  await env.DB.batch(["scenarios", "plan_settings", "perf_cache", "daily_values", "payday_schedules", "holdings", "snapshots", "cash_flows", "securities", "accounts"].map(t => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(["transactions", "budget_rules", "budget_settings", "budget_categories", "scenarios", "plan_settings", "perf_cache", "daily_values", "payday_schedules", "holdings", "snapshots", "cash_flows", "securities", "accounts"].map(t => env.DB.prepare(`DELETE FROM ${t}`)));
 }
 
 // Prices panel: recent job runs and where each security's price comes from.

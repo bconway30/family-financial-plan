@@ -117,3 +117,35 @@ export const SAMPLE_PLAN = {
   rental: { rent_monthly: 2500, mgmt_pct: 8, upkeep_pct: 5, pi_monthly: 1600, escrow_monthly: 450, payoff: "2048-06", balance: 240000, value: 420000 },
   social_security: { you: 30000, you_start: 2053, spouse: 22000, spouse_start: 2055 },
 };
+
+// Made-up budget for the preview site: a weekly allowance, monthly plan amounts and ~3 months of transactions.
+export const SAMPLE_BUDGET_PLAN = { allowance_cents: 60000, monthly: { Paychecks: 910000, Mortgage: 260000, Electric: 24000, "Life insurance": 31000,
+  "Cable & internet": 14000, Subscriptions: 4500, Gifts: 50000, "Home improvements": 50000, "Savings & investing": 150000, "529 contributions": 50000 } };
+export function sampleBudgetTxns() {
+  const checking = [], card = [];
+  const add = (list, date, description, cents, bank_category = null) => list.push({ date, description, amount_cents: cents, bank_category });
+  const d = (m, day) => `2026-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  for (const m of [10, 11, 12]) {
+    add(checking, d(m, 1), "SAMPLE MORTGAGE CO PAYMENT", -260000);
+    add(checking, d(m, 5), "SAMPLE ELECTRIC UTILITY", -Math.round(18000 + rnd() * 9000));
+    add(checking, d(m, 8), "SAMPLE AUTO HOME INSURANCE", -31000);
+    add(checking, d(m, 12), "SAMPLE WIRELESS + INTERNET", -14000);
+    add(checking, d(m, 15), "TRANSFER TO SAMPLE BROKERAGE", -150000);
+    add(checking, d(m, 20), "SAMPLE 529 PLAN CONTRIBUTION", -50000);
+    add(checking, d(m, 25), "CHASE CREDIT CRD AUTOPAY", -Math.round(240000 + rnd() * 40000));
+    add(card, d(m, 3), "SAMPLE STREAMING SERVICE", -1599, "Entertainment");
+    for (const day of [2, 16]) add(checking, d(m, day + 1), "SAMPLE EMPLOYER PAYROLL", 455000);
+    for (let day = 1; day <= 28; day += 7) {
+      add(card, d(m, day + 1), "SAMPLE GROCERY MARKET", -Math.round(15000 + rnd() * 8000), "Groceries");
+      add(card, d(m, day + 3), "SAMPLE CAFE", -Math.round(2500 + rnd() * 4000), "Food & Drink");
+      add(card, d(m, day + 4), "SAMPLE FUEL STATION", -Math.round(4500 + rnd() * 2000), "Gas");
+      if (rnd() > 0.5) add(card, d(m, day + 5), "SAMPLE ONLINE STORE", -Math.round(3000 + rnd() * 12000), "Shopping");
+      if (rnd() > 0.7) add(card, d(m, day + 6), "SAMPLE KIDS ACTIVITY", -Math.round(4000 + rnd() * 6000));
+    }
+    if (m === 12) add(card, d(m, 14), "SAMPLE TOY STORE GIFTS", -42000, "Gifts & Donations");
+    if (m === 11) add(card, d(m, 9), "SAMPLE HARDWARE STORE", -31500, "Home");
+    add(card, d(m, 26), "Payment Thank You-Mobile", Math.round(240000 + rnd() * 40000));
+  }
+  return [["Checking (sample)", checking], ["Card (sample)", card]];
+}

@@ -1,10 +1,12 @@
 // App shell: hash routes (#dashboard #accounts #account/<id> #upload #goals #more), data from /api.
 import { readFile } from "./sheet-read.js";
 import * as Plan from "./plan.js";
+import * as BM from "./budget-math.js";
+import { readCsv, readXlsx } from "./sheet-read.js";
 
 const $ = s => document.querySelector(s);
-const TABS = { dashboard: "Dashboard", accounts: "Accounts", goals: "Goals", more: "More" };
-const TAB_OF = { holdings: "dashboard", account: "accounts", upload: "accounts", contributions: "accounts", profile: "more" };
+const TABS = { dashboard: "Dashboard", accounts: "Accounts", budget: "Budget", goals: "Goals", more: "More" };
+const TAB_OF = { bperiod: "budget", btxns: "budget", bupload: "budget", bplan: "budget", badd: "budget", holdings: "dashboard", account: "accounts", upload: "accounts", contributions: "accounts", profile: "more" };
 let me = null, pendingImport = null;
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -38,10 +40,12 @@ function route() {
   document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-" + name; });
   const tab = TAB_OF[name] || name;
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.view === tab));
-  $("#title").textContent = { upload: "Upload", contributions: "Contributions", profile: "Fund profile", holdings: "Holdings" }[name] || TABS[tab];
+  $("#title").textContent = { upload: "Upload", contributions: "Contributions", profile: "Fund profile", holdings: "Holdings", bperiod: "Budget",
+    btxns: "Transactions", bupload: "Upload transactions", bplan: "Budget plan", badd: "Add a transaction" }[name] || TABS[tab];
   window.scrollTo(0, 0);
   ({ dashboard: showDashboard, accounts: showAccounts, account: () => showAccount(arg), upload: showUpload, contributions: showContributions, profile: () => showProfile(arg), holdings: () => showHoldings(arg),
-     goals: showGoals, more: showMore }[name] || (() => {}))();
+     goals: showGoals, more: showMore, budget: showBudget, bperiod: () => showBPeriod(arg), btxns: () => showBTxns(arg), bupload: showBUpload,
+     bplan: showBPlan, badd: showBAdd }[name] || (() => {}))();
 }
 
 // ---------- performance ----------
@@ -743,4 +747,230 @@ function settingsCard(G) {
     section("college", "College assumptions", [["cost", "Yearly tuition and fees today ($)"], ["growth_real", "Cost growth above inflation (%)"], ["years", "Years of college"],
       ["return_real", "529 return after inflation (%)"], ["spread", "Low/high spread (± points)"]],
       "Default: Virginia public four-year in-state tuition and mandatory fees, 2026-27 (SCHEV), the higher of Virginia and New York."));
+}
+
+
+// ---------- budget ----------
+const bm = c => usd.format(Math.round((c || 0) / 100));
+const bm2 = c => (c < 0 ? "−" : "") + usd2.format(Math.abs(c || 0) / 100).replace(/(\.\d\d)\d+$/, "$1");
+const shortDay = d => new Date(d + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const btr = (label, a, b, cls = "") => el("tr", { className: cls }, el("td", { textContent: label }), el("td", { className: "n", textContent: a }), el("td", { className: "n muted", textContent: b }));
+function meter(spent, plan) {
+  const f = plan > 0 ? spent / plan : 0;
+  return el("div", { className: "bar" }, el("div", { className: "track" }, el("div", { className: "fill" + (f > 1 ? " warn" : ""), style: `width:${Math.min(100, f * 100)}%` })));
+}
+function kindTable(plan, actual, title) {
+  const rows = [["income", "Income"], ["fixed", "Fixed bills"], ["annual", "Annual & lumpy"], ["savings", "Savings"], ["flexible", "Flexible spending"]];
+  return el("table", { className: "t" }, el("thead", {}, el("tr", {}, el("th", { textContent: title || "" }), el("th", { className: "n", textContent: "Actual" }), el("th", { className: "n", textContent: "Plan" }))),
+    el("tbody", {}, rows.map(([k, l]) => btr(l, bm(actual[k]), bm(plan[k]))),
+      btr("Left over (income − everything)", bm(actual.net), bm(plan.income - plan.fixed - plan.annual - plan.savings - plan.flexible), "strong")));
+}
+
+async function showBudget() {
+  const box = $("#budgetBody");
+  let d; try { d = await api("/api/budget/summary"); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
+  const w = d.week, edit = me && me.canEdit;
+  const nav = el("div", { className: "chips" },
+    el("a", { className: "chip", href: "#bperiod/week", textContent: "Week" }), el("a", { className: "chip", href: "#bperiod/month", textContent: "Month" }),
+    el("a", { className: "chip", href: "#bperiod/year", textContent: "Year" }), el("a", { className: "chip", href: "#btxns", textContent: "Transactions" }),
+    edit ? el("a", { className: "chip", href: "#bupload", textContent: "Upload" }) : null, edit ? el("a", { className: "chip", href: "#badd", textContent: "+ Add" }) : null,
+    el("a", { className: "chip", href: "#bplan", textContent: "Plan" }));
+  if (!d.count && !d.allowance_cents) {
+    box.replaceChildren(nav, el("div", { className: "card" }, el("h2", { textContent: "Set up your budget" }),
+      el("p", { textContent: "1. Plan: set your weekly allowance for flexible spending, and monthly amounts for paychecks, fixed bills and savings." }),
+      el("p", { textContent: "2. Upload: download transactions (CSV) from USAA and each Chase card and upload them. Automatic bank sync comes next." }),
+      edit ? el("a", { href: "#bplan", className: "more", textContent: "Start with the plan ›" }) : null));
+    return;
+  }
+  const week = el("div", { className: "card" }, el("h2", { textContent: "This week" }),
+    el("p", { className: "big" + (w.left < 0 ? " neg" : ""), textContent: (w.left < 0 ? bm(-w.left) + " over" : bm(w.left) + " left") }),
+    meter(w.spent, w.allowance),
+    el("p", { className: "sub", textContent: `${bm(w.spent)} of ${bm(w.allowance)} flexible spending · ${shortDay(w.start)}–${shortDay(w.end)}` +
+      (w.left > 0 && w.days_left > 1 ? ` · about ${bm(w.per_day)} a day for ${w.days_left} days` : "") }),
+    el("a", { href: "#bperiod/week", className: "more", textContent: "See this week ›" }));
+  const m = d.month;
+  const month = el("div", { className: "card" }, el("h2", { textContent: new Date(m.start + "T00:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }) }),
+    kindTable(m.plan, m.actual), el("p", { className: "sub", textContent: `Flexible plan to date: ${bm(m.plan_to_date.flexible)} · spent ${bm(m.actual.flexible)}.` }),
+    el("a", { href: "#bperiod/month", className: "more", textContent: "See the month ›" }));
+  const maxW = Math.max(d.allowance_cents, ...d.trend.map(t => t.flexible), 1);
+  const trend = el("div", { className: "card" }, el("h2", { textContent: "Flexible spending, last 12 weeks" }),
+    el("div", { className: "wbars" }, d.trend.map(t => el("div", { className: "wbar", title: `${shortDay(t.start)}: ${bm(t.flexible)}` },
+      el("div", { className: "wfill" + (t.flexible > d.allowance_cents ? " warn" : ""), style: `height:${Math.round(t.flexible / maxW * 100)}%` })))),
+    el("p", { className: "sub", textContent: `Line = weekly allowance ${bm(d.allowance_cents)}. Average ${bm(d.trend.reduce((a, t) => a + t.flexible, 0) / d.trend.length)} a week.` }));
+  trend.querySelector(".wbars").style.setProperty("--line", `${Math.round(d.allowance_cents / maxW * 100)}%`);
+  const y = d.year;
+  const year = el("div", { className: "card" }, el("h2", { textContent: "Year to date" }),
+    y.start.slice(5) !== "01-01" ? el("p", { className: "sub", textContent: `Since ${day(y.start)}, your first transaction.` }) : null, kindTable(y.plan, y.actual),
+    el("a", { href: "#bperiod/year", className: "more", textContent: "See the year ›" }));
+  box.replaceChildren(nav,
+    d.uncategorized ? el("a", { className: "banner", href: "#btxns/uncategorized", textContent: `${d.uncategorized} transaction${d.uncategorized === 1 ? "" : "s"} to categorize ›` }) : el("span"),
+    week, month, trend, year,
+    el("p", { className: "sub", textContent: d.last_date ? `Latest transaction ${day(d.last_date)}. Uncategorized money out counts as flexible spending.` : "" }));
+}
+
+async function showBPeriod(arg) {
+  const [period, date] = (arg || "month").split(":");
+  const box = $("#bperiodBody");
+  let d; try { d = await api(`/api/budget/period?period=${period}${date ? "&date=" + date : ""}`); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
+  const shift = n => { const s = period === "week" ? BM.addDays(d.start, 7 * n) : period === "month" ? (() => { const x = new Date(d.start + "T00:00:00Z"); x.setUTCMonth(x.getUTCMonth() + n); return BM.iso(x); })() : `${+d.start.slice(0, 4) + n}-01-01`; return `#bperiod/${period}:${s}`; };
+  const label = period === "week" ? `${shortDay(d.start)} – ${shortDay(d.end)}` : period === "month" ? new Date(d.start + "T00:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }) : d.start.slice(0, 4);
+  const head = el("div", { className: "row", style: "justify-content:space-between;align-items:center" },
+    el("a", { href: shift(-1), className: "more", textContent: "‹ Previous" }), el("b", { textContent: label }), el("a", { href: shift(1), className: "more", textContent: "Next ›" }));
+  const chips = el("div", { className: "chips" }, ["week", "month", "year"].map(p => el("button", { type: "button", className: p === period ? "on" : "", textContent: p[0].toUpperCase() + p.slice(1),
+    onclick: () => { location.hash = `bperiod/${p}:${d.start}`; } })));
+  const cats = new Map(d.categories.map(c => [c.id, c]));
+  const byCat = Object.entries(d.actual.byCategory).map(([id, v]) => ({ c: cats.get(+id) || { name: "Uncategorized", kind: "flexible" }, v, plan: d.plan.byCategory[id] || 0 }))
+    .sort((a, b) => b.v - a.v);
+  const cards = [el("div", { className: "card" }, el("h2", { textContent: "Plan vs actual" }), kindTable(d.plan, d.actual))];
+  if (period === "week") cards.push(el("div", { className: "card" }, el("h2", { textContent: "Weekly allowance" }),
+    el("p", { className: "big", textContent: `${bm(d.actual.flexible)} of ${bm(d.allowance_cents)}` }), meter(d.actual.flexible, d.allowance_cents)));
+  if (d.weeks) cards.push(el("div", { className: "card" }, el("h2", { textContent: "Flexible spending by week" }),
+    el("table", { className: "t" }, el("tbody", {}, d.weeks.map(w => btr(`${shortDay(w.start)} – ${shortDay(w.end)}`, bm(w.spent), "of " + bm(d.allowance_cents)))))));
+  if (d.months) cards.push(el("div", { className: "card" }, el("h2", { textContent: "By month" }),
+    el("table", { className: "t" }, el("thead", {}, el("tr", {}, ["", "Income", "Spent", "Saved", "Left over"].map((h, i) => el("th", { className: i ? "n" : "", textContent: h })))),
+      el("tbody", {}, d.months.map(m => el("tr", {}, el("td", { textContent: new Date(m.month + "-01T00:00:00Z").toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }) }),
+        el("td", { className: "n", textContent: bm(m.actual.income) }), el("td", { className: "n", textContent: bm(m.actual.fixed + m.actual.flexible) }),
+        el("td", { className: "n", textContent: bm(m.actual.savings) }), el("td", { className: "n" + (m.actual.net < 0 ? " neg" : ""), textContent: bm(m.actual.net) }))))),
+    el("p", { className: "sub", textContent: `Plan per month: income ${bm(d.months[0].plan.income)}, fixed bills ${bm(d.months[0].plan.fixed)}, savings ${bm(d.months[0].plan.savings)}, flexible about ${bm(d.allowance_cents * 30.4 / 7)}.` })));
+  cards.push(el("div", { className: "card" }, el("h2", { textContent: "By category" }),
+    byCat.length ? el("table", { className: "t" }, el("tbody", {}, byCat.map(x => el("tr", {},
+      el("td", {}, el("a", { href: `#btxns/c${x.c.id || 0}:${d.start}:${d.end}`, textContent: x.c.name }), el("span", { className: "small muted", textContent: " · " + BM.KIND_LABEL[x.c.kind] })),
+      el("td", { className: "n", textContent: bm(x.v) }), el("td", { className: "n muted", textContent: x.plan ? "of " + bm(x.plan) : "" }))))) : el("p", { className: "muted", textContent: "No transactions in this period." })));
+  if (d.transactions.length) cards.push(txnList(d.transactions, d.categories, () => showBPeriod(arg)));
+  box.replaceChildren(chips, head, ...cards);
+}
+
+function txnList(txns, categories, refresh) {
+  const edit = me && me.canEdit;
+  const opts = sel => [el("option", { value: "", textContent: "Uncategorized", selected: !sel }), ...BM.KINDS.map(k => {
+    const g = el("optgroup", { label: BM.KIND_LABEL[k] }); categories.filter(c => c.kind === k && (c.active || c.id === sel)).forEach(c => g.append(el("option", { value: c.id, textContent: c.name, selected: c.id === sel }))); return g; })];
+  return el("div", { className: "card" }, el("h2", { textContent: `Transactions (${txns.length})` }),
+    el("ul", { className: "list" }, txns.map(t => {
+      const s = el("select", { disabled: !edit, ariaLabel: "Category" }, opts(t.category_id));
+      s.addEventListener("change", async () => {
+        const val = s.value ? Number(s.value) : null; let rule = null;
+        if (val) { const guess = t.description.toLowerCase().replace(/[#*]?\d{3,}.*$/, "").replace(/\s+/g, " ").trim().slice(0, 40);
+          const a = prompt(`Always use this category for descriptions containing… (edit, or leave empty for just this one)`, guess); rule = a && a.trim().length >= 3 ? a.trim() : null; }
+        try { const r = await api("/api/budget/transactions/" + t.id, { method: "PUT", body: JSON.stringify({ category_id: val, note: t.note, rule }) });
+          if (r.applied) alert(`Also categorized ${r.applied} other transaction${r.applied === 1 ? "" : "s"}.`); refresh(); } catch (e) { alert(e.message); }
+      });
+      return el("li", { style: "display:block" },
+        el("div", { className: "row-main" }, el("span", { textContent: t.description }), el("span", { className: "n" + (t.amount_cents > 0 ? " pos" : ""), textContent: bm2(t.amount_cents) })),
+        el("div", { className: "small muted", textContent: `${day(t.date)} · ${t.account_label}${t.bank_category ? " · bank: " + t.bank_category : ""}` }), s,
+        edit && t.source === "manual" ? el("button", { type: "button", className: "ghost small", textContent: "Delete", onclick: async () => {
+          if (confirm("Delete this transaction?")) { await api("/api/budget/transactions/" + t.id, { method: "DELETE" }); refresh(); } } }) : null);
+    })), el("p", { className: "sub", textContent: "Choosing a category can also save a rule, so future transactions like it are categorized automatically." }));
+}
+
+async function showBTxns(arg) {
+  const box = $("#btxnsBody");
+  let q = "";
+  const m = (arg || "").match(/^c(\d+):(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/);
+  if (arg === "uncategorized") q = "uncategorized=1";
+  else if (m) q = (m[1] === "0" ? "uncategorized=1" : "category=" + m[1]) + `&start=${m[2]}&end=${m[3]}`;
+  let d; try { d = await api("/api/budget/transactions?" + q); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
+  box.replaceChildren(el("div", { className: "chips" },
+      el("button", { type: "button", className: !arg ? "on" : "", textContent: "Recent", onclick: () => { location.hash = "btxns"; } }),
+      el("button", { type: "button", className: arg === "uncategorized" ? "on" : "", textContent: "Uncategorized", onclick: () => { location.hash = "btxns/uncategorized"; } })),
+    d.transactions.length ? txnList(d.transactions, d.categories, () => showBTxns(arg)) : el("p", { className: "muted", textContent: "Nothing here." }));
+}
+
+async function showBUpload() {
+  const box = $("#buploadBody");
+  let accounts = []; try { accounts = (await api("/api/budget/transactions?start=2999-01-01")).accounts; } catch {}
+  const acct = el("input", { type: "text", list: "bAccts", placeholder: "e.g. USAA checking, Chase card 1", maxLength: 40 });
+  const dl = el("datalist", { id: "bAccts" }, accounts.map(a => el("option", { value: a })));
+  const flip = el("input", { type: "checkbox" }), file = el("input", { type: "file", accept: ".csv,.xlsx" });
+  const out = el("div"), msg = el("p", { className: "msg", role: "status" });
+  let pending = null;
+  const check = async () => {
+    out.replaceChildren(); pending = null;
+    if (!acct.value.trim()) { msg.textContent = "Name the account first (it's how duplicates are recognized next time)."; return; }
+    if (!file.files[0]) return;
+    msg.textContent = "Reading…";
+    try {
+      const f = file.files[0], rows = f.name.toLowerCase().endsWith(".csv") ? readCsv(await f.text()) : Object.values(await readXlsx(await f.arrayBuffer()))[0];
+      const p = BM.parseBankRows(rows, { flip: flip.checked });
+      if (!p.txns.length) { msg.textContent = p.errors[0] || "No transactions found."; return; }
+      const body = { account: acct.value.trim(), txns: p.txns };
+      const r = await api("/api/budget/import?dry=1", { method: "POST", body: JSON.stringify(body) });
+      const outs = p.txns.filter(t => t.amount_cents < 0).length;
+      msg.textContent = "";
+      pending = body;
+      out.replaceChildren(el("div", { className: "card" }, el("h2", { textContent: "Ready to save" }),
+        el("p", { textContent: `${r.new} new transaction${r.new === 1 ? "" : "s"} for ${r.account}${r.first ? ` (${day(r.first)} – ${day(r.last)})` : ""}. ${r.categorized} categorized automatically.` }),
+        r.duplicates ? el("p", { className: "sub", textContent: `${r.duplicates} already saved; skipped.` }) : null,
+        r.pending_skipped ? el("p", { className: "sub", textContent: `${r.pending_skipped} pending; they'll come in once posted.` }) : null,
+        p.errors.length ? el("p", { className: "sub warn", textContent: `${p.errors.length} row(s) skipped: ${p.errors[0]}` }) : null,
+        el("p", { className: "sub", textContent: `${outs} of ${p.txns.length} are money out. If purchases show as money in, tick "purchases are positive" and choose the file again.` }),
+        r.new ? el("button", { type: "button", textContent: "Save", onclick: async e => { e.target.disabled = true;
+          try { const s = await api("/api/budget/import", { method: "POST", body: JSON.stringify(pending) }); msg.textContent = `Saved ${s.saved}.`; out.replaceChildren(); file.value = ""; }
+          catch (x) { msg.textContent = x.message; e.target.disabled = false; } } }) : null));
+    } catch (e) { msg.textContent = e.message; }
+  };
+  file.addEventListener("change", check); flip.addEventListener("change", check);
+  box.replaceChildren(el("div", { className: "card" }, el("h2", { textContent: "Upload transactions" }),
+    el("p", { className: "sub", textContent: "USAA: Transactions → Export (CSV). Chase: card → Activity → Download account activity (CSV). Upload one file per account; overlapping dates are fine, repeats are skipped." }),
+    el("div", { className: "stack" }, el("label", {}, "Account", acct), dl, el("label", {}, "File (.csv or .xlsx)", file),
+      el("label", { style: "display:flex;gap:.5rem;align-items:center" }, flip, "Purchases are positive in this file"), msg)), out);
+}
+
+async function showBPlan() {
+  const box = $("#bplanBody"), edit = me && me.canEdit;
+  let d; try { d = await api("/api/budget/summary"); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
+  const allow = el("input", { type: "text", inputMode: "decimal", value: d.allowance_cents ? d.allowance_cents / 100 : "", disabled: !edit, placeholder: "e.g. 600" });
+  const rows = d.categories.map(c => ({ ...c }));
+  let annual = true;                                   // enter amounts per year (stored as a twelfth per month)
+  const per = () => (annual ? 12 : 1);
+  const tbody = el("ul", { className: "list" });
+  const draw = () => tbody.replaceChildren(...rows.map(c => {
+    const name = el("input", { type: "text", value: c.name, disabled: !edit, maxLength: 40 }); name.oninput = () => { c.name = name.value; };
+    const kind = el("select", { disabled: !edit }, BM.KINDS.map(k => el("option", { value: k, textContent: BM.KIND_LABEL[k], selected: c.kind === k })));
+    kind.onchange = () => { c.kind = kind.value; draw(); };
+    const amt = BM.PLANNED.includes(c.kind) ? el("input", { type: "text", inputMode: "decimal", value: c.monthly_cents ? Math.round(c.monthly_cents * per()) / 100 : "", disabled: !edit, placeholder: annual ? "$ a year" : "$ a month" }) : el("span", { className: "small muted", textContent: c.kind === "flexible" ? "weekly allowance" : "not counted" });
+    if (amt.tagName === "INPUT") amt.oninput = () => { const v = amt.value.replace(/[$,\s]/g, ""); c.monthly_cents = v === "" ? null : Math.round(parseFloat(v) * 100 / per()); };
+    const on = el("input", { type: "checkbox", checked: !!c.active, disabled: !edit, ariaLabel: "In use" }); on.onchange = () => { c.active = on.checked; };
+    return el("li", { className: "catrow" }, name, el("div", { className: "catgrid" }, kind, amt, el("label", { className: "small", style: "display:flex;gap:.3rem;align-items:center" }, on, "In use")));
+  }));
+  draw();
+  const msg = el("p", { className: "msg", role: "status" });
+  const totals = () => { const k = per(), s = x => rows.filter(c => c.active && c.kind === x).reduce((t, c) => t + (c.monthly_cents || 0), 0) * k;
+    const a = Math.round(parseFloat((allow.value || "0").replace(/[$,\s]/g, "")) * 100) || 0, flex = a * (annual ? 52 : 30.4 / 7);
+    return `${annual ? "Per year" : "Per month"}: take-home ${bm(s("income"))} − fixed ${bm(s("fixed"))} − annual ${bm(s("annual"))} − savings ${bm(s("savings"))} − flexible ~${bm(flex)} = ${bm(s("income") - s("fixed") - s("annual") - s("savings") - flex)} unplanned.`; };
+  const tot = el("p", { className: "sub", textContent: totals() });
+  box.addEventListener("input", () => { tot.textContent = totals(); });
+  box.replaceChildren(
+    el("div", { className: "card" }, el("h2", { textContent: "Weekly allowance" }),
+      el("p", { className: "sub", textContent: "One amount for all flexible spending (groceries, dining, shopping…), Monday to Sunday." }),
+      el("label", {}, "Per week ($)", allow), tot),
+    el("div", { className: "card" }, el("h2", { textContent: "Categories and plan" }),
+      el("div", { className: "chips" }, ["Per year", "Per month"].map((t, i) => el("button", { type: "button", className: (i === 0) === annual ? "on" : "",
+        textContent: t, onclick: e => { annual = i === 0; e.target.parentNode.querySelectorAll("button").forEach((b, j) => b.classList.toggle("on", j === i)); draw(); tot.textContent = totals(); } }))),
+      el("p", { className: "sub", textContent: "Plan income as take-home pay (what lands in the bank, after taxes, 401(k) and insurance). Annual & lumpy is for costs that come a few times a year (gifts, home projects): planned by the year, outside the weekly allowance. Transfers (card payments) and Not counted are left out." }),
+      tbody,
+      edit ? el("button", { type: "button", className: "ghost", textContent: "+ Add a category", onclick: () => { rows.push({ name: "", kind: "flexible", monthly_cents: null, active: 1 }); draw(); } }) : null),
+    edit ? el("button", { type: "button", textContent: "Save plan", onclick: async () => {
+      const a = Math.round(parseFloat((allow.value || "0").replace(/[$,\s]/g, "")) * 100);
+      try { await api("/api/budget/plan", { method: "PUT", body: JSON.stringify({ allowance_cents: isFinite(a) ? a : 0 }) });
+        await api("/api/budget/categories", { method: "PUT", body: JSON.stringify({ categories: rows.filter(c => c.name.trim()) }) });
+        msg.textContent = "Saved."; } catch (e) { msg.textContent = e.message; } } }) : null, msg);
+}
+
+async function showBAdd() {
+  const box = $("#baddBody");
+  let d; try { d = await api("/api/budget/transactions?start=2999-01-01"); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
+  const today = new Date().toLocaleDateString("en-CA");
+  const date = el("input", { type: "date", value: today }), desc = el("input", { type: "text", maxLength: 120, placeholder: "e.g. Farmers market" });
+  const amt = el("input", { type: "text", inputMode: "decimal", placeholder: "$" });
+  const dir = el("select", {}, el("option", { value: "out", textContent: "Money out" }), el("option", { value: "in", textContent: "Money in" }));
+  const acct = el("input", { type: "text", list: "bAccts2", value: "Cash", maxLength: 40 });
+  const cat = el("select", {}, el("option", { value: "", textContent: "Uncategorized" }), d.categories.filter(c => c.active).map(c => el("option", { value: c.id, textContent: c.name })));
+  const msg = el("p", { className: "msg", role: "status" });
+  box.replaceChildren(el("div", { className: "card stack" }, el("label", {}, "Date", date), el("label", {}, "Description", desc),
+    el("div", { className: "grid2" }, el("label", {}, "Amount", amt), el("label", {}, "Direction", dir)), el("label", {}, "Category", cat),
+    el("label", {}, "Account", acct), el("datalist", { id: "bAccts2" }, d.accounts.map(a => el("option", { value: a }))),
+    el("button", { type: "button", textContent: "Save", onclick: async () => {
+      const c = BM.toCents(amt.value); if (!c) { msg.textContent = "Enter an amount."; return; }
+      try { await api("/api/budget/transactions", { method: "POST", body: JSON.stringify({ date: date.value, description: desc.value, amount_cents: dir.value === "out" ? -Math.abs(c) : Math.abs(c),
+        category_id: cat.value || null, account: acct.value }) }); msg.textContent = "Saved."; desc.value = ""; amt.value = ""; } catch (e) { msg.textContent = e.message; } } }), msg));
 }
