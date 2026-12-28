@@ -1,4 +1,4 @@
-# Nightly prices and daily values (scripts/nightly.mjs), for production and the preview.
+# Nightly bank sync (scripts/sync.mjs, production only) and prices and daily values (scripts/nightly.mjs), for production and the preview.
 # Runs after mutual fund prices are published (Tiingo: after midnight Eastern), with a morning retry.
 # Schedules use UTC: 06:30 UTC = 1:30 AM EST / 2:30 AM EDT; 12:00 UTC = 7 AM EST / 8 AM EDT.
 # Run by hand: Actions > Nightly prices > Run workflow (optionally a start date to rebuild history).
@@ -33,8 +33,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Production
+      - name: Bank sync (production only)
         if: inputs.target != 'preview'
+        continue-on-error: true
+        env:
+          SIMPLEFIN_SETUP_TOKEN: ${{ secrets.SIMPLEFIN_SETUP_TOKEN }}
+        run: node --no-warnings scripts/sync.mjs --env production
+      - name: Production
+        if: always() && inputs.target != 'preview'
         run: node --no-warnings scripts/nightly.mjs --env production ${FROM:+--from "$FROM"}
       - name: Preview
         if: always() && inputs.target != 'production'

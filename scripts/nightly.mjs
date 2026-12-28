@@ -21,7 +21,7 @@ export function d1Http({ token, account, databaseId }) {
   };
 }
 
-function dbIds() {
+export function dbIds() {
   const cfg = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, ""));
   return { production: cfg.d1_databases[0].database_id, preview: cfg.env.preview.d1_databases[0].database_id };
 }
