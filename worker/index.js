@@ -168,7 +168,7 @@ async function api(req, env, url, user) {
     if (path === "/api/budget/period" && method === "GET") {
       const period = sp.get("period");
       if (!["week", "month", "year"].includes(period)) return json({ error: "bad_request" }, 400);
-      return json(await BG.periodView(env, period, dateArg(sp.get("date"))));
+      return json(await BG.periodView(env, period, dateArg(sp.get("date")), today));
     }
     if (path === "/api/budget/transactions" && method === "GET") {
       await BG.ensureSetup(env);

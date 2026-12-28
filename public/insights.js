@@ -32,7 +32,7 @@ export function attention({ accounts, budget, sync, mix, all, today, canEdit = t
   if (canEdit && pend) add(`${pend} estimated contribution${pend === 1 ? "" : "s"} to confirm`, "#contributions");
   if (mix && mix.total_cents) for (const f of mix.flags) if (!/fund profile/.test(f)) add("Retirement: " + f, "#holdings/goal:Retirement");
   if (all && all.total_cents) for (const f of all.flags) {
-    if (/fund profile/.test(f)) { if (canEdit) add(`${all.unprofiled.length} fund${all.unprofiled.length === 1 ? " needs a profile (what it holds)" : "s need profiles (what they hold)"}`, "#more"); }
+    if (/fund profile/.test(f)) { if (canEdit) add(`${all.unprofiled.length} fund${all.unprofiled.length === 1 ? " needs a profile (what it holds)" : "s need profiles (what they hold)"}`, "#holdings/all"); }
     else if (!(mix && mix.flags.includes(f))) add("All investments: " + f, "#holdings/all");
   }
   return out;
@@ -64,4 +64,12 @@ export function freshness(sync, lastDate, today, when) {
   if (late.length) return { warn: true, text: `May be too high: ${late.map(a => `${a.label} hasn't updated since ${shortDay(a.good_through)}`).join("; ")}.` };
   if (at && daysOld(at, today) >= 2) return { warn: true, text: `May be too high: the last good bank sync was ${when(at)}.` };
   return { warn: false, text: (at ? `As of ${when(at)}. ` : "") + "Pending purchases aren't counted until they post, so you may have a little less." };
+}
+
+/** One sentence comparing the investments with index funds in the same mix. p: one performance result. */
+export function versusBlend(p) {
+  if (!p.blend || p.blend.return === null || p.twr === null) return null;
+  const w = p.blend.weights, d = (p.twr - p.blend.return) * 100, pts = Math.abs(d).toFixed(1);
+  const mix = [[w.us, "US stocks"], [w.intl, "international stocks"], [w.bonds, "bonds"], [w.cash, "cash"]].filter(x => x[0] > 0).map(([v, n]) => `${v}% ${n}`);
+  return `Your investments ${Math.abs(d) < 0.25 ? "did about the same as" : `did ${pts} points${p.annualized ? " a year" : ""} ${d > 0 ? "better" : "worse"} than`} index funds in your current mix (${list(mix)}).`;
 }

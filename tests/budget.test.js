@@ -2,6 +2,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import * as B from "../public/budget-math.js";
+import * as BG from "../worker/budget.js";
 import { handle } from "../worker/index.js";
 import { resetKeyCache } from "../worker/access.js";
 import { sampleBudgetTxns } from "../worker/sample.js";
@@ -141,4 +142,16 @@ test("API: search (contains, any case) with totals, and sort by amount", async (
   const small = await get("/api/budget/transactions?sort=smallest&q=sams");
   assert.equal(small.transactions[0].amount_cents, 500);
   assert.equal((await get("/api/budget/transactions?sort=oldest")).transactions[0].date, "2026-12-01");
+});
+
+test("month view: weeks are whole Sunday-Saturday weeks and stop at today", async () => {
+  const env = makeEnv(); await BG.ensureSetup(env); await BG.savePlan(env, { allowance_cents: 60000 });
+  const t = (date, amount_cents) => ({ date, description: "Sample shop " + date, amount_cents });
+  await BG.importTxns(env, { account: "Sample", txns: [t("2026-11-30", -5000), t("2026-12-02", -2000), t("2026-12-31", -700), t("2027-01-02", -300)] }, true);
+  const v = await BG.periodView(env, "month", "2026-12-15", "2027-01-05");
+  assert.deepEqual([v.weeks[0].start, v.weeks[0].spent], ["2026-11-29", 7000], "includes Nov 30");
+  assert.deepEqual([v.weeks.at(-1).end, v.weeks.at(-1).spent], ["2027-01-02", 1000], "includes Jan 2");
+  assert.equal(v.actual.flexible, 2700, "month totals still cover only the month"); assert.equal(v.transactions.length, 2);
+  const now = await BG.periodView(env, "month", "2026-12-15", "2026-12-09");
+  assert.equal(now.weeks.length, 2); assert.deepEqual(now.weeks.map(w => w.open), [false, true]);
 });

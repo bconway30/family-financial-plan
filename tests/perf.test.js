@@ -18,6 +18,10 @@ test("periods", () => {
   assert.equal(periodStart("1M", "2026-12-18", "2026-01-01"), "2026-11-18");
   assert.equal(periodStart("YTD", "2026-12-18", "2026-01-01"), "2025-12-31");
   assert.equal(periodStart("1Y", "2026-12-18", "2023-01-01"), "2025-12-18");
+  assert.equal(periodStart("1M", "2027-03-31", "2023-01-01"), "2027-02-28", "a shorter month ends early, never spills over");
+  assert.equal(periodStart("3M", "2026-05-31", "2023-01-01"), "2026-02-28");
+  assert.equal(periodStart("1M", "2027-01-31", "2023-01-01"), "2026-12-31");
+  assert.equal(periodStart("1Y", "2028-02-29", "2023-01-01"), "2027-02-28");
   assert.equal(periodStart("ALL", "2026-12-18", "2023-01-01"), "2023-01-01");
 });
 
@@ -79,4 +83,21 @@ test("data start: a first upload isn't read as money added; later new accounts s
   assert.ok(Math.abs(r.twr - (754000 / 740000 - 1)) < 1e-9);
   const all = P.computePerf({ values: s.values, flows: s.flows, period: "ALL", bench: null, floor: start });
   assert.equal(all.start, "2026-12-10"); assert.equal(all.limited, false);
+});
+
+test("blend: index funds in the mix held, over the same dates", () => {
+  const reg = (us, europe) => ({ us, europe, dev_apac: 0, em_asia: 0, other: 0 });
+  const w = F.blendWeights({ total: 1000, stocks: 500, bonds: 300, cash: 0, unknown: 200, regions: reg(400, 100) });
+  near(w.us, 0.5); near(w.intl, 0.125); near(w.bonds, 0.375); near(w.cash, 0);           // measured on the profiled 80%
+  assert.equal(F.blendWeights({ total: 1000, stocks: 300, bonds: 0, cash: 0, unknown: 700, regions: reg(300, 0) }), null);
+  assert.equal(F.blendWeights({ total: 0, stocks: 0, bonds: 0, cash: 0, unknown: 0, regions: reg(0, 0) }), null);
+  const ds = ["2026-12-01", "2026-12-02", "2026-12-03"], px = { VTI: [100, 110, 121], BND: [50, 50, 49] };
+  const weights = { us: 0.5, intl: 0, bonds: 0.5, cash: 0 }, price = (s, d) => px[s] ? px[s][ds.indexOf(d)] : null;
+  const levels = F.blendLevels(weights, ds, price);
+  near(levels.get(ds[2]), 1.05 * (1 + 0.05 - 0.01), 1e-9);
+  const values = ds.map(d => ({ date: d, value_cents: 1000 }));
+  const p = computePerf({ values, flows: [], period: "ALL", bench: null, blend: { weights, levels } });
+  near(p.blend.return, 0.092, 1e-9); assert.deepEqual(p.blend.weights, { us: 50, intl: 0, bonds: 50, cash: 0 });
+  const gap = { us: 0.5, intl: 0.5 };
+  assert.equal(computePerf({ values, flows: [], period: "ALL", bench: null, blend: { weights: gap, levels: F.blendLevels(gap, ds, price) } }).blend, null, "missing price: no comparison, not a wrong one");
 });

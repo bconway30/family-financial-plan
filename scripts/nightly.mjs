@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import * as P from "../worker/pricing.js";
 import { generateEstimates } from "../worker/schedules.js";
 import * as F from "../worker/perf.js";
+import { computeMix } from "../worker/mix.js";
 
 // Prices are fetched from 10 days before the earliest upload (so the first values have a price), not further back.
 const UA = { "user-agent": "Mozilla/5.0 (compatible; family-financial-plan price check)" };
@@ -86,7 +87,7 @@ export async function run({ q, sources, today, from, log = console.log }) {
     }
 
     // 2. Prices: everything needed from `from` (or a week before the last stored price) to today.
-    const symbols = [...new Set([...secs.flatMap(s => [s.feed_symbol, s.proxy_ticker]), secs.length ? F.BENCHMARK.symbol : null].filter(Boolean))];
+    const symbols = [...new Set([...secs.flatMap(s => [s.feed_symbol, s.proxy_ticker]), ...(secs.length ? [F.BENCHMARK.symbol, ...Object.values(F.BLEND)] : [])].filter(Boolean))];
     summary.symbols = symbols.length;
     const last = Object.fromEntries((await q("SELECT symbol, MAX(date) AS d FROM prices GROUP BY symbol")).map(r => [r.symbol, r.d]));
     const firstUpload = (await q("SELECT MIN(as_of) AS d FROM snapshots"))[0].d;
@@ -187,6 +188,13 @@ export async function run({ q, sources, today, from, log = console.log }) {
       for (const r of dv) per.get(r.account_id)?.values.push(r);
       for (const f of allFlows) per.get(f.account_id)?.flows.push({ date: f.date, cents: F.signed(f), estimated: f.status === "estimated" ? 1 : 0 });
       const bench = d => { const p = lookup(F.BENCHMARK.symbol, d); return p ? p.adj : null; };
+      // Each scope's yardstick uses the mix it holds now: latest upload, scaled to today's values.
+      const held = await q(`SELECT sn.account_id, a.account_type, h.security_id, h.market_value_cents, s.name, s.ticker, s.price_source, s.employer_stock,
+          s.stocks_pct, s.bonds_pct, s.cash_pct, s.region_us, s.region_europe, s.region_dev_apac, s.region_em_asia, s.region_other, s.china_pct, s.profile_source
+        FROM accounts a JOIN snapshots sn ON sn.id = (SELECT id FROM snapshots WHERE account_id = a.id ORDER BY as_of DESC LIMIT 1)
+        JOIN holdings h ON h.snapshot_id = sn.id AND h.vested = 1 JOIN securities s ON s.id = h.security_id WHERE a.active = 1`);
+      const latest = new Map([...per].filter(([, p]) => p.values.length).map(([id, p]) => [id, p.values[p.values.length - 1].value_cents]));
+      const adj = (sym, d) => { const p = lookup(sym, d); return p ? p.adj : null; };
       const scopes = [["all", accts.map(a => a.id)], ...[...new Set(accts.map(a => a.goal))].map(g => ["goal:" + g, accts.filter(a => a.goal === g).map(a => a.id)]),
         ...accts.map(a => ["account:" + a.id, [a.id]])];
       const perfRows = [];
@@ -195,8 +203,10 @@ export async function run({ q, sources, today, from, log = console.log }) {
         if (!parts.length) continue;
         const series = parts.length === 1 ? parts[0] : F.combine(parts);
         const floor = parts.length === 1 ? null : F.dataStart(parts);
+        const weights = F.blendWeights(computeMix(held.filter(h => ids.includes(h.account_id)), latest));
+        const blend = weights && { weights, levels: F.blendLevels(weights, series.values.map(v => v.date), adj) };
         for (const period of F.PERIODS) {
-          const r = F.computePerf({ values: series.values, flows: series.flows, period, bench, floor });
+          const r = F.computePerf({ values: series.values, flows: series.flows, period, bench, floor, blend });
           if (r) perfRows.push({ scope, period, data: JSON.stringify(r) });
         }
       }

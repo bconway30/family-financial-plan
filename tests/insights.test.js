@@ -65,3 +65,14 @@ test("colors: status text and bars are readable on cards in light and dark", () 
   for (const c of roots) { for (const k of ["ink", "muted", "brand", "bad", "good", "warn"]) for (const bg of ["card", "bg"]) assert.ok(ratio(c[k], c[bg]) >= 4.5, `${k} on ${bg}: ${ratio(c[k], c[bg]).toFixed(2)}`);
     for (const k of ["accent", "warnfill"]) assert.ok(ratio(c[k], c.bg) >= 3, `${k} bar: ${ratio(c[k], c.bg).toFixed(2)}`); }
 });
+
+test("performance sentence and terms", async () => {
+  const p = (twr, b, x = {}) => ({ twr, annualized: false, blend: { return: b, weights: { us: 45, intl: 5, bonds: 50, cash: 0 } }, ...x });
+  assert.equal(Say.versusBlend(p(0.062, 0.05)), "Your investments did 1.2 points better than index funds in your current mix (45% US stocks, 5% international stocks and 50% bonds).");
+  assert.match(Say.versusBlend(p(0.03, 0.05, { annualized: true })), /2\.0 points a year worse than/); assert.match(Say.versusBlend(p(0.051, 0.05)), /about the same as/);
+  assert.equal(Say.versusBlend({ twr: 0.1 }), null);
+  const { TERMS } = await import("../public/terms.js"), app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const used = [...app.matchAll(/term\("?[^()]*?, "(\w+)"\)/g)].map(m => m[1]);
+  for (const k of used) assert.ok(TERMS[k], "explains " + k);
+  for (const k of Object.keys(TERMS)) assert.ok(used.includes(k), k + " is used");
+});
