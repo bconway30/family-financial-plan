@@ -34,6 +34,9 @@ export function cleanLabel(bank, name) {
 }
 const etDate = unix => new Date(unix * 1000).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 
+/** SimpleFIN's advice about long date ranges ("exceeds limit…capped", "exceeds recommended range of 45 days"): not a failure. */
+const isCap = m => /requested date range exceeds/i.test(m);
+
 /** SimpleFIN account set → { accounts: [{id, bank, name}], txns: [{sfin_id, id, date, description, amount_cents}] } (posted only). */
 export function readAccountSet(set) {
   const conns = new Map((set.connections || []).map(c => [c.conn_id, c.name]));
@@ -50,7 +53,6 @@ export function readAccountSet(set) {
   }
   const errors = [...(set.errlist || []).map(e => e.msg || e.message || e.code || JSON.stringify(e)), ...(set.errors || [])].map(String).slice(0, 10);
   // Which accounts an error is about: named by account or connection; an error naming neither could be any of them.
-  const isCap = m => /date range exceeds limit|was capped/i.test(m);
   const real = (set.errlist || []).filter(e => !isCap(String(e.msg || e.message || e.code || "")));
   const loose = (set.errors || []).some(m => !isCap(String(m))) && !real.length;
   const failed = new Set(accounts.filter(a => loose || real.some(e => e.account_id ? String(e.account_id) === a.id : e.conn_id ? e.conn_id === a.conn : true)).map(a => a.id));
@@ -113,7 +115,7 @@ export async function runSync({ q, setupToken, fetcher = fetch, log = console.lo
       set.errors.push(...more.errors); for (const id of more.failed) set.failed.add(id);
     }
   } catch (e) { if (e.user) return finish("error", { errors: [e.message] }); throw e; }
-  set.errors = set.errors.filter(m => !/date range exceeds limit|was capped/i.test(m));   // expected on a full-history pull
+  set.errors = set.errors.filter(m => !isCap(m));   // expected on a full-history pull
 
   // 3. Labels: keep yours; new accounts get "Bank + account name" without numbers.
   const today = new Date(now).toISOString().slice(0, 10);
