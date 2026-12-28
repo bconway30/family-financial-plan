@@ -10,7 +10,7 @@
 //              POST /api/profiles[?dry=1]      admin or editor (many profiles from an upload's Profiles sheet)
 //              GET /api/budget/summary[?date]  this week's allowance, month and year to date vs plan, 12-week trend
 //              GET /api/budget/period?period=week|month|year&date  plan vs actual and transactions for one period
-//              GET /api/budget/transactions?start&end&category&uncategorized=1
+//              GET /api/budget/transactions?start&end&category&uncategorized=1&q=<contains>&sort=newest|oldest|largest|smallest
 //              POST /api/budget/import[?dry=1], POST /api/budget/transactions, PUT|DELETE /api/budget/transactions/<id>,
 //              PUT /api/budget/plan, PUT /api/budget/categories, PUT /api/budget/sync/accounts/<id>   admin or editor
 //              GET /api/budget/sync            bank sync status and synced accounts
@@ -156,7 +156,8 @@ async function api(req, env, url, user) {
     if (path === "/api/budget/transactions" && method === "GET") {
       await BG.ensureSetup(env);
       const q = { start: /^\d{4}-\d{2}-\d{2}$/.test(sp.get("start") || "") ? sp.get("start") : null, end: /^\d{4}-\d{2}-\d{2}$/.test(sp.get("end") || "") ? sp.get("end") : null,
-        uncategorized: sp.get("uncategorized") === "1", category: /^\d{1,9}$/.test(sp.get("category") || "") ? sp.get("category") : null };
+        uncategorized: sp.get("uncategorized") === "1", category: /^\d{1,9}$/.test(sp.get("category") || "") ? sp.get("category") : null,
+        search: (sp.get("q") || "").slice(0, 40), sort: sp.get("sort") || "newest" };
       return json({ ...(await BG.listTxns(env, q)), categories: await BG.categories(env) });
     }
     if (path === "/api/budget/sync" && method === "GET") return json(await BG.syncStatus(env));

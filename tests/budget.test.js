@@ -115,3 +115,28 @@ test("API: import is idempotent, rules and bank categories categorize, plan and 
   assert.equal((await call("/api/budget/transactions/" + man.id, { method: "DELETE" })).status, 200);
   assert.ok((await call("/api/budget/transactions?uncategorized=1", { as: "viewer@example.com" })).status === 200);
 });
+
+test("descriptions lose masked account numbers but keep store numbers", () => {
+  assert.equal(B.cleanDescription("EXAMPLE CO PAYROLL ***********5020"), "EXAMPLE CO PAYROLL");
+  assert.equal(B.cleanDescription("ONLINE TRANSFER XXXXXX1234 TO SAVINGS"), "ONLINE TRANSFER TO SAVINGS");
+  assert.equal(B.cleanDescription("ACH 123456789012 EXAMPLE"), "ACH EXAMPLE");
+  assert.equal(B.cleanDescription("SAMPLE GROCER #092"), "SAMPLE GROCER #092");
+  assert.equal(B.parseBankRows([["Date", "Description", "Amount"], ["12/01/2026", "PAY ****9876", "1.00"]]).txns[0].description, "PAY");
+});
+
+test("API: search (contains, any case) with totals, and sort by amount", async () => {
+  const access = await makeAccess(), env = makeEnv();
+  const SITE = "https://x.example.workers.dev";
+  const get = async path => { const r = await handle(new Request(SITE + path, { headers: { "cf-access-jwt-assertion": await access.sign({ email: ADMIN }) } }), env, { fetcher: access.fetcher }); return r.json(); };
+  const { importTxns } = await import("../worker/budget.js");
+  await importTxns(env, { account: "Card", txns: [{ date: "2026-12-01", description: "SAMSCLUB #1", amount_cents: -1083 }, { date: "2026-12-02", description: "Samsclub fuel", amount_cents: -4500 },
+    { date: "2026-12-03", description: "SAMPLE 50%_OFF", amount_cents: -999 }, { date: "2026-12-04", description: "GROCER", amount_cents: -20000 }, { date: "2026-12-05", description: "REFUND SAMS", amount_cents: 500 }] }, true);
+  const sam = await get("/api/budget/transactions?q=sam");
+  assert.equal(sam.total, 4); assert.equal(sam.out_cents, 1083 + 4500 + 999); assert.equal(sam.in_cents, 500);
+  assert.equal((await get("/api/budget/transactions?q=" + encodeURIComponent("%_"))).total, 1, "wildcards are literal");
+  const big = await get("/api/budget/transactions?sort=largest");
+  assert.deepEqual(big.transactions.map(t => t.amount_cents).slice(0, 2), [-20000, -4500]);
+  const small = await get("/api/budget/transactions?sort=smallest&q=sams");
+  assert.equal(small.transactions[0].amount_cents, 500);
+  assert.equal((await get("/api/budget/transactions?sort=oldest")).transactions[0].date, "2026-12-01");
+});
