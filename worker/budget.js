@@ -194,3 +194,24 @@ export async function deleteTxn(env, id) {
   const r = await env.DB.prepare("DELETE FROM transactions WHERE id = ?").bind(id).run();
   return r.meta && r.meta.changes ? { ok: true } : { status: 404 };
 }
+
+// ---------- bank sync status (the sync itself runs in scripts/sync.mjs) ----------
+export async function syncStatus(env) {
+  const r = await env.DB.prepare("SELECT data FROM sync_state WHERE key = 'simplefin'").first();
+  const s = r ? JSON.parse(r.data) : {};
+  const accounts = (await env.DB.prepare(`SELECT sa.sfin_id AS id, sa.label, sa.bank, sa.last_seen,
+      (SELECT COUNT(*) FROM transactions t WHERE t.dedupe_key LIKE 'sync|' || sa.sfin_id || '|%') AS txns
+    FROM sync_accounts sa ORDER BY sa.label`).all()).results;
+  return { connected: !!s.access, last_run: s.last_run || null, last_ok: s.last_ok || null, status: s.last_status || "never", errors: s.errors || [],
+    added: s.added ?? null, skipped_uploaded: s.skipped_uploaded ?? null, accounts };
+}
+export async function renameSyncAccount(env, id, b) {
+  const label = String(b.label ?? "").trim();
+  if (!label || label.length > 40) return { error: "A name needs 1 to 40 characters." };
+  if (/\d{4,}/.test(label)) return { error: "Leave account numbers out of the name." };
+  const a = await env.DB.prepare("SELECT label FROM sync_accounts WHERE sfin_id = ?").bind(id).first();
+  if (!a) return { status: 404 };
+  await env.DB.batch([env.DB.prepare("UPDATE sync_accounts SET label = ? WHERE sfin_id = ?").bind(label, id),
+    env.DB.prepare("UPDATE transactions SET account_label = ? WHERE dedupe_key LIKE ?").bind(label, `sync|${id}|%`)]);
+  return { ok: true };
+}

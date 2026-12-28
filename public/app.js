@@ -802,10 +802,29 @@ async function showBudget() {
   const year = el("div", { className: "card" }, el("h2", { textContent: "Year to date" }),
     y.start.slice(5) !== "01-01" ? el("p", { className: "sub", textContent: `Since ${day(y.start)}, your first transaction.` }) : null, kindTable(y.plan, y.actual),
     el("a", { href: "#bperiod/year", className: "more", textContent: "See the year ›" }));
+  const sync = el("div", { className: "card" }, el("h2", { textContent: "Bank sync" }), el("p", { className: "muted", textContent: "Loading…" }));
+  api("/api/budget/sync").then(sy => sync.replaceChildren(...syncCard(sy))).catch(() => sync.remove());
   box.replaceChildren(nav,
     d.uncategorized ? el("a", { className: "banner", href: "#btxns/uncategorized", textContent: `${d.uncategorized} transaction${d.uncategorized === 1 ? "" : "s"} to categorize ›` }) : el("span"),
-    week, month, trend, year,
+    week, month, trend, year, sync,
     el("p", { className: "sub", textContent: d.last_date ? `Latest transaction ${day(d.last_date)}. Uncategorized money out counts as flexible spending.` : "" }));
+}
+
+function syncCard(sy) {
+  const edit = me && me.canEdit;
+  const when = t => t ? new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "never";
+  const head = el("h2", { textContent: "Bank sync" });
+  if (!sy.connected) return [head, el("p", { className: "sub", textContent: sy.errors.length ? sy.errors[0] : "Not connected yet. Once the SimpleFIN setup token is saved as a GitHub secret, the nightly job connects and brings in transactions." })];
+  return [head,
+    el("p", { className: "sub" + (sy.status === "ok" ? "" : " warn"), textContent: `Last run ${when(sy.last_run)} · ${sy.status === "ok" ? "OK" : sy.status}` +
+      (sy.added !== null ? ` · ${sy.added} new` : "") + (sy.skipped_uploaded ? ` · ${sy.skipped_uploaded} already uploaded` : "") }),
+    ...sy.errors.map(e => el("p", { className: "sub warn", textContent: e })),
+    el("ul", { className: "list" }, sy.accounts.map(a => el("li", {}, el("div", { className: "who" }, el("b", { textContent: a.label }),
+      el("div", { className: "small muted", textContent: `${a.bank || ""} · ${a.txns} transactions` })),
+      edit ? el("button", { type: "button", className: "ghost small", textContent: "Rename", onclick: async () => {
+        const n = prompt("Name for this account (no account numbers)", a.label); if (!n || n === a.label) return;
+        try { await api("/api/budget/sync/accounts/" + encodeURIComponent(a.id), { method: "PUT", body: JSON.stringify({ label: n }) }); showBudget(); } catch (e) { alert(e.message); } } }) : null))),
+    el("p", { className: "sub", textContent: "Runs nightly with prices. Pending purchases come in once they post." })];
 }
 
 async function showBPeriod(arg) {

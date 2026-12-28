@@ -12,7 +12,8 @@
 //              GET /api/budget/period?period=week|month|year&date  plan vs actual and transactions for one period
 //              GET /api/budget/transactions?start&end&category&uncategorized=1
 //              POST /api/budget/import[?dry=1], POST /api/budget/transactions, PUT|DELETE /api/budget/transactions/<id>,
-//              PUT /api/budget/plan, PUT /api/budget/categories   admin or editor
+//              PUT /api/budget/plan, PUT /api/budget/categories, PUT /api/budget/sync/accounts/<id>   admin or editor
+//              GET /api/budget/sync            bank sync status and synced accounts
 //              GET /api/holdings?scope=goal:X|all   every fund, look-through by asset class, gap to target
 //              GET /api/goals                  inputs for the Goals tab (balances, contributions, settings, scenarios)
 //              PUT /api/goals/<section>        admin or editor (retirement, rental, social_security, college settings)
@@ -158,7 +159,10 @@ async function api(req, env, url, user) {
         uncategorized: sp.get("uncategorized") === "1", category: /^\d{1,9}$/.test(sp.get("category") || "") ? sp.get("category") : null };
       return json({ ...(await BG.listTxns(env, q)), categories: await BG.categories(env) });
     }
+    if (path === "/api/budget/sync" && method === "GET") return json(await BG.syncStatus(env));
     if (!edit) return json({ error: "forbidden" }, 403);
+    const sa = path.match(/^\/api\/budget\/sync\/accounts\/([\w.:-]{1,120})$/);
+    if (sa && method === "PUT") return out(await BG.renameSyncAccount(env, sa[1], await body()));
     if (path === "/api/budget/import" && method === "POST") return out(await BG.importTxns(env, await body(), sp.get("dry") !== "1"));
     if (path === "/api/budget/transactions" && method === "POST") return out(await BG.addManual(env, await body()));
     if (path === "/api/budget/plan" && method === "PUT") return out(await BG.savePlan(env, await body()));
