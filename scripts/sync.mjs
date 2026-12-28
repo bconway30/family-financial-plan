@@ -82,14 +82,29 @@ export async function runSync({ q, setupToken, fetcher = fetch, log = console.lo
   const u = new URL(await open(state.access, key));
   const auth = "Basic " + Buffer.from(decodeURIComponent(u.username) + ":" + decodeURIComponent(u.password)).toString("base64");
   u.username = ""; u.password = "";
-  const since = Math.floor((state.last_ok ? Date.parse(state.last_ok) - 7 * 86400e3 : now - 90 * 86400e3) / 1000);
-  const r = await fetcher(`${u.toString().replace(/\/$/, "")}/accounts?version=2&start-date=${since}`, { headers: { authorization: auth } });
-  if (r.status === 403) return finish("error", { errors: ["SimpleFIN refused the connection. It may have been revoked; make a new setup token."] });
-  if (!r.ok) return finish("error", { errors: [`SimpleFIN returned ${r.status}.`] });
-  const set = readAccountSet(await r.json());
+  const base = u.toString().replace(/\/$/, ""), full = Math.floor((now - 89 * 86400e3) / 1000);   // SimpleFIN caps history at 90 days
+  const since = state.last_ok ? Math.floor((Date.parse(state.last_ok) - 7 * 86400e3) / 1000) : full;
+  const get = async (start, ids = []) => {
+    const r = await fetcher(`${base}/accounts?version=2&start-date=${start}${ids.map(id => "&account=" + encodeURIComponent(id)).join("")}`, { headers: { authorization: auth } });
+    if (r.status === 403) throw Object.assign(new Error("SimpleFIN refused the connection. It may have been revoked; make a new setup token."), { user: true });
+    if (!r.ok) throw Object.assign(new Error(`SimpleFIN returned ${r.status}.`), { user: true });
+    return readAccountSet(await r.json());
+  };
+  let set;
+  const known = new Map((await q("SELECT sfin_id, label FROM sync_accounts")).map(x => [x.sfin_id, x.label]));
+  try {
+    set = await get(since);
+    // An account seen for the first time (added in SimpleFIN later) gets its full history, not just the last week.
+    const fresh = set.accounts.filter(a => !known.has(a.id)).map(a => a.id);
+    if (state.last_ok && fresh.length) {
+      const more = await get(full, fresh);
+      set.txns = set.txns.filter(t => !fresh.includes(t.sfin_id)).concat(more.txns.filter(t => fresh.includes(t.sfin_id)));
+      set.errors.push(...more.errors);
+    }
+  } catch (e) { if (e.user) return finish("error", { errors: [e.message] }); throw e; }
+  set.errors = set.errors.filter(m => !/date range exceeds limit|was capped/i.test(m));   // expected on a full-history pull
 
   // 3. Labels: keep yours; new accounts get "Bank + account name" without numbers.
-  const known = new Map((await q("SELECT sfin_id, label FROM sync_accounts")).map(x => [x.sfin_id, x.label]));
   const today = new Date(now).toISOString().slice(0, 10);
   for (const a of set.accounts) {
     if (!known.has(a.id)) known.set(a.id, cleanLabel(a.bank, a.name));
