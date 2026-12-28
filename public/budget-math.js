@@ -73,6 +73,11 @@ export function weeklyTrend(txns, categories, today, n = 12) {
   return out;
 }
 
+/** Remove account numbers from a description: masked runs (****5020, XXXX1234) and long digit runs. Store numbers are kept. */
+export function cleanDescription(s) {
+  return String(s ?? "").replace(/[*xX#•]{2,}\s?\d{2,}/g, "").replace(/\b\d{8,}\b/g, "").replace(/\s{2,}/g, " ").trim().slice(0, 120);
+}
+
 // ---------- reading bank files ----------
 const norm = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const COLS = { date: ["transactiondate", "date", "posteddate", "postingdate", "postdate"], description: ["description", "payee", "merchant", "name"],
@@ -111,7 +116,7 @@ export function parseBankRows(rows, { flip = false } = {}) {
   if (c.amount < 0 && c.debit < 0 && c.credit < 0) return { txns, errors: ["Couldn't find an Amount (or Debit/Credit) column."] };
   for (let i = hi + 1; i < rows.length; i++) {
     const r = rows[i]; if (!r || r.every(x => x === null || x === "")) continue;
-    const date = toIsoDate(r[c.date]); const desc = String(r[c.description] ?? "").trim().slice(0, 120);
+    const date = toIsoDate(r[c.date]); const desc = cleanDescription(r[c.description]);
     let amt = c.amount >= 0 ? toCents(r[c.amount]) : (toCents(r[c.credit]) || 0) - Math.abs(toCents(r[c.debit]) || 0);
     if (!date || !desc || amt === null) { errors.push(`Row ${i + 1}: missing date, description or amount.`); continue; }
     if (flip) amt = -amt;

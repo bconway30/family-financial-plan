@@ -881,17 +881,36 @@ function txnList(txns, categories, refresh) {
     })), el("p", { className: "sub", textContent: "Choosing a category can also save a rule, so future transactions like it are categorized automatically." }));
 }
 
+let txnSearch = { q: "", sort: "newest" };
 async function showBTxns(arg) {
   const box = $("#btxnsBody");
   let q = "";
   const m = (arg || "").match(/^c(\d+):(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/);
   if (arg === "uncategorized") q = "uncategorized=1";
   else if (m) q = (m[1] === "0" ? "uncategorized=1" : "category=" + m[1]) + `&start=${m[2]}&end=${m[3]}`;
-  let d; try { d = await api("/api/budget/transactions?" + q); } catch (e) { box.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
+  const search = el("input", { type: "search", placeholder: "Search, e.g. SAM", value: txnSearch.q, maxLength: 40, ariaLabel: "Search transactions" });
+  const sort = el("select", { ariaLabel: "Sort" }, [["newest", "Newest first"], ["oldest", "Oldest first"], ["largest", "Largest amount"], ["smallest", "Smallest amount"]]
+    .map(([v, t]) => el("option", { value: v, textContent: t, selected: txnSearch.sort === v })));
+  const results = el("div", {}, el("p", { className: "muted", textContent: "Loading…" }));
+  let seq = 0;
+  const load = async () => {
+    const my = ++seq;
+    txnSearch = { q: search.value.trim(), sort: sort.value };
+    const qs = [q, txnSearch.q ? "q=" + encodeURIComponent(txnSearch.q) : "", "sort=" + txnSearch.sort].filter(Boolean).join("&");
+    let d; try { d = await api("/api/budget/transactions?" + qs); } catch (e) { results.replaceChildren(el("p", { className: "err", textContent: e.message })); return; }
+    if (my !== seq) return;                                  // a newer search finished first
+    const summary = el("p", { className: "sub", textContent: `${d.total} transaction${d.total === 1 ? "" : "s"}` + (d.out_cents ? ` · ${bm(d.out_cents)} out` : "") +
+      (d.in_cents ? ` · ${bm(d.in_cents)} in` : "") + (d.total > d.transactions.length ? ` · showing ${d.transactions.length}` : "") });
+    results.replaceChildren(summary, d.transactions.length ? txnList(d.transactions, d.categories, load) : el("p", { className: "muted", textContent: "Nothing matches." }));
+  };
+  let timer = null;
+  search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(load, 300); });
+  sort.addEventListener("change", load);
   box.replaceChildren(el("div", { className: "chips" },
-      el("button", { type: "button", className: !arg ? "on" : "", textContent: "Recent", onclick: () => { location.hash = "btxns"; } }),
+      el("button", { type: "button", className: !arg ? "on" : "", textContent: "All", onclick: () => { location.hash = "btxns"; } }),
       el("button", { type: "button", className: arg === "uncategorized" ? "on" : "", textContent: "Uncategorized", onclick: () => { location.hash = "btxns/uncategorized"; } })),
-    d.transactions.length ? txnList(d.transactions, d.categories, () => showBTxns(arg)) : el("p", { className: "muted", textContent: "Nothing here." }));
+    el("div", { className: "searchbar" }, search, sort), results);
+  load();
 }
 
 async function showBUpload() {

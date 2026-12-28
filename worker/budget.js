@@ -90,7 +90,7 @@ export async function periodView(env, period, date) {
 // ---------- changes ----------
 const MAX = 3000;
 export function checkTxn(t) {
-  const date = B.toIsoDate(t.date), desc = String(t.description ?? "").trim().slice(0, 120), amt = Number.isInteger(t.amount_cents) ? t.amount_cents : null;
+  const date = B.toIsoDate(t.date), desc = B.cleanDescription(t.description), amt = Number.isInteger(t.amount_cents) ? t.amount_cents : null;
   if (!date || date < "2000-01-01" || date > "2100-01-01") return { error: "Bad date." };
   if (!desc) return { error: "Missing description." };
   if (amt === null || Math.abs(amt) > 1e10) return { error: "Bad amount." };
@@ -189,16 +189,25 @@ export async function savePlan(env, b) {
   return { ok: true };
 }
 
+const SORTS = { newest: "date DESC, id DESC", oldest: "date ASC, id ASC", largest: "abs(amount_cents) DESC, date DESC", smallest: "abs(amount_cents) ASC, date DESC" };
 export async function listTxns(env, q) {
   const where = [], args = [];
   if (q.start) { where.push("date >= ?"); args.push(q.start); }
   if (q.end) { where.push("date <= ?"); args.push(q.end); }
   if (q.uncategorized) where.push("category_id IS NULL");
   if (q.category) { where.push("category_id = ?"); args.push(Number(q.category)); }
+  const text = String(q.search || "").trim().toLowerCase().slice(0, 40);
+  if (text) {   // "contains", case-insensitive, in the description, note or account name
+    const like = "%" + text.replace(/[\\%_]/g, m => "\\" + m) + "%";
+    where.push("(lower(description) LIKE ? ESCAPE '\\' OR lower(coalesce(note, '')) LIKE ? ESCAPE '\\' OR lower(account_label) LIKE ? ESCAPE '\\')"); args.push(like, like, like);
+  }
+  const w = where.length ? "WHERE " + where.join(" AND ") : "";
   const rows = (await env.DB.prepare(`SELECT id, account_label, source, date, description, amount_cents, category_id, bank_category, note
-    FROM transactions ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY date DESC, id DESC LIMIT 300`).bind(...args).all()).results;
+    FROM transactions ${w} ORDER BY ${SORTS[q.sort] || SORTS.newest} LIMIT 300`).bind(...args).all()).results;
+  const tot = await env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN amount_cents < 0 THEN -amount_cents END), 0) AS out_cents,
+    COALESCE(SUM(CASE WHEN amount_cents > 0 THEN amount_cents END), 0) AS in_cents FROM transactions ${w}`).bind(...args).first();
   const accounts = (await env.DB.prepare("SELECT DISTINCT account_label FROM transactions ORDER BY account_label").all()).results.map(r => r.account_label);
-  return { transactions: rows, accounts };
+  return { transactions: rows, total: tot.n, out_cents: tot.out_cents, in_cents: tot.in_cents, accounts };
 }
 
 export async function deleteTxn(env, id) {

@@ -5,6 +5,7 @@
 // useless without the GitHub secret. Only posted transactions' date, description and amount are kept, under your label.
 import { d1Http, dbIds } from "./nightly.mjs";
 import { categorize } from "../worker/budget.js";
+import { cleanDescription } from "../public/budget-math.js";
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 const b64 = buf => Buffer.from(buf).toString("base64"), unb64 = s => new Uint8Array(Buffer.from(s, "base64"));
@@ -44,7 +45,7 @@ export function readAccountSet(set) {
       if (t.pending || !t.posted) continue;
       const amt = Math.round(parseFloat(t.amount) * 100);
       if (!isFinite(amt)) continue;
-      txns.push({ sfin_id: String(a.id), id: String(t.id), date: etDate(t.transacted_at || t.posted), description: String(t.description || t.payee || "").trim().slice(0, 120) || "(no description)", amount_cents: amt });
+      txns.push({ sfin_id: String(a.id), id: String(t.id), date: etDate(t.transacted_at || t.posted), description: cleanDescription(t.description || t.payee || "") || "(no description)", amount_cents: amt });
     }
   }
   const errors = [...(set.errlist || []).map(e => e.msg || e.message || e.code || JSON.stringify(e)), ...(set.errors || [])].map(String).slice(0, 10);
@@ -110,6 +111,12 @@ export async function runSync({ q, setupToken, fetcher = fetch, log = console.lo
     if (!known.has(a.id)) known.set(a.id, cleanLabel(a.bank, a.name));
     await q(`INSERT INTO sync_accounts (sfin_id, label, bank, last_seen) VALUES (?, ?, ?, ?)
       ON CONFLICT(sfin_id) DO UPDATE SET bank = excluded.bank, last_seen = excluded.last_seen`, [a.id, known.get(a.id), (a.bank || "").slice(0, 60), today]);
+  }
+
+  // Tidy earlier rows saved before descriptions were cleaned of masked account numbers (one-time, cheap).
+  for (const r of await q("SELECT id, description FROM transactions WHERE description GLOB '*[*Xx#][*Xx#]*[0-9][0-9]*' OR description GLOB '*[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*'")) {
+    const c = cleanDescription(r.description) || "(no description)";
+    if (c !== r.description) await q("UPDATE transactions SET description = ? WHERE id = ?", [c, r.id]);
   }
 
   // 4. New transactions only; skip ones you already uploaded by CSV (same account label, date and amount).

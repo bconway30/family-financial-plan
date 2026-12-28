@@ -109,3 +109,6 @@ button.small{font-size:.8rem;min-height:1.8rem;padding:.2rem .6rem;margin-top:.3
 .catrow > input{width:100%;font-weight:600}
 .catgrid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:.4rem;align-items:center;margin-top:.35rem}
 .catgrid select,.catgrid input[type=text]{width:100%;min-width:0}
+
+.searchbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;margin:.6rem 0}
+.searchbar input,.searchbar select{width:100%;min-width:0}
