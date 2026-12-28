@@ -25,37 +25,56 @@ test("rental: management and upkeep come off rent; the mortgage only until payof
   assert.equal(P.rental({}).known, false);
 });
 
-test("retirement: income offsets spending, pre-tax money is grossed up, Social Security gaps are bridged", () => {
-  const s = P.merged({ retirement: { spend: 100000, retire_year: 2051, tax_rate: 20, withdrawal_rate: 4, contrib: 0, stock_real: 0, bond_real: 0, spread: 0, health_pre65: 0, health_medicare: 0 },
-    rental: { rent_monthly: 1000, mgmt_pct: 0, upkeep_pct: 0, pi_monthly: 500, escrow_monthly: 0, payoff: "2040-01" },
-    social_security: { you: 20000, you_start: 2053, spouse: 0, spouse_start: 2051 } });
-  const r = P.retirement({ balance: 1000000, pretax_share: 0.5, contrib: 0, year: 2026, target: null }, s);
-  near(r.rent_year, 12000);                                        // paid off before retirement
-  near(r.gap_after_tax, 100000 - 20000 * (1 - 0.85 * 0.2) - 12000 * 0.8);
-  near(r.eff_tax, 0.1, 1e-9);
-  near(r.draw, r.gap_after_tax / 0.9);
-  near(r.bridge, 20000 * (1 - 0.17) / 0.9 * 2);
-  near(r.need, r.draw / 0.04 + r.bridge);
-  near(r.cases.base.projected, 1000000);
-  const off = P.retirement({ balance: 0, pretax_share: 0, contrib: 0, year: 2026, target: null }, P.merged({ social_security: { you: 50000, include: false } }));
-  assert.equal(off.ss_full, 0);
+const inp = o => ({ balance: 0, pretax_share: 0, contrib: 0, now: 2026, target: null, ...o });
+const flat = { contrib: 0, stock_real: 0, bond_real: 0, spread: 0, health_growth: 0 };
+test("retirement: level costs need exactly cost / withdrawal rate; pre-tax money is grossed up", () => {
+  const s = P.merged({ retirement: { ...flat, spend: 100000, retire_year: 2051, tax_rate: 20, withdrawal_rate: 4, health_pre65: 0, health_medicare: 0 },
+    rental: { rent_monthly: 1000, mgmt_pct: 0, upkeep_pct: 0, pi_monthly: 500, escrow_monthly: 0, payoff: "2040-01" }, social_security: { you: 20000, you_start: 2051 } });
+  const r = P.retirement(inp({ balance: 1000000, pretax_share: 0.5 }), s);
+  near(r.rent_after_tax, 9600);                                     // mortgage paid off before retirement
+  near(r.gap_after_tax, 100000 - 20000 * (1 - 0.85 * 0.2) - 9600); near(r.eff_tax, 0.1, 1e-9);
+  near(r.need, r.gap_after_tax / 0.9 / 0.04); near(r.level_need, r.need); near(r.cases.base.projected, 1000000);
+  for (const wr of [3, 4, 5.5]) { const i = P.impliedReturn(wr / 100); let v = 0; for (let k = 0; k < 30; k++) v += Math.pow(1 + i, -k); near(v, 100 / wr, 1e-6); }
+  assert.equal(P.retirement(inp(), P.merged({ social_security: { you: 50000, include: false } })).ss_full, 0);
 });
 
-test("retirement: Medicare-era health costs add to spending; marketplace years before 65 are bridged", () => {
-  const base = { spend: 50000, retire_year: 2030, tax_rate: 0, withdrawal_rate: 5, contrib: 0, stock_real: 0, bond_real: 0, spread: 0, health_growth: 0 };
-  const r = P.retirement({ balance: 0, pretax_share: 0, contrib: 0, year: 2026, target: null },
-    P.merged({ retirement: { ...base, health_pre65: 15000, health_medicare: 5000, you_medicare: 2030, spouse_medicare: 2032 } }));
-  near(r.health_year, 10000); near(r.gap_after_tax, 60000); near(r.health_bridge, 2 * 10000); near(r.need, 60000 / 0.05 + 20000);
-  const g = P.retirement({ balance: 0, pretax_share: 0, contrib: 0, year: 2026, target: null },
-    P.merged({ retirement: { ...base, health_pre65: 0, health_medicare: 5000, health_growth: 10 } }));
-  near(g.health_year, 2 * 5000 * Math.pow(1.1, 4));
+test("retirement: each complication adds its own cost, and the parts add up", () => {
+  const base = { ...flat, spend: 50000, retire_year: 2030, tax_rate: 0, withdrawal_rate: 100 / 30, health_pre65: 0, health_medicare: 0 };   // 1/30: no discounting
+  const run = (ret, rest = {}) => P.retirement(inp(), P.merged({ retirement: { ...base, ...ret }, ...rest }));
+  near(run({}).need, 1500000);
+  const h = run({ health_medicare: 5000, health_pre65: 15000, you_medicare: 2030, spouse_medicare: 2032 });
+  near(h.health_bridge, 2 * 10000); near(h.need, 60000 * 30 + 20000);
+  const g = run({ health_medicare: 5000, health_growth: 2 });       // keeps rising through retirement
+  let want = 0; for (let y = 2030; y < 2060; y++) want += 50000 + 10000 * Math.pow(1.02, y - 2026);
+  near(g.need, want); assert.ok(g.health_growth_adds > 0);
+  near(run({}, { social_security: { you: 20000, you_start: 2033 } }).ss_bridge, 3 * 20000);
+  const m = run({}, { rental: { rent_monthly: 1000, mgmt_pct: 0, upkeep_pct: 0, pi_monthly: 700, payoff: "2031-06" } });
+  near(m.mortgage_adds, 700 * 18);                                  // all of 2030 and six months of 2031
+  const all = run({ health_medicare: 5000, health_pre65: 15000, spouse_medicare: 2032, health_growth: 2 },
+    { social_security: { you: 20000, you_start: 2033 }, rental: { rent_monthly: 1000, pi_monthly: 700, payoff: "2031-06" } });
+  near(all.level_need + all.health_growth_adds + all.ss_bridge + all.health_bridge + all.mortgage_adds, all.need, 0.01);
+  near(run({}, { social_security: { you: 90000, you_start: 2031 } }).need, 50000);   // surplus income never makes the need negative
 });
 
-test("college: need is four years of growing cost; scenarios line up", () => {
-  const c = { ...P.DEFAULTS.college, cost: 10000, growth_real: 0, years: 4, return_real: 0, spread: 0 };
-  const p = P.college({ balance: 10000, contrib: 1000, year: 2026 }, c, { code: "XX", start: 2036 }, 50);
-  near(p.need, 40000); near(p.pace.projected, 20000); near(p.stop.projected, 10000); near(p.stop.kids_pay, 30000);
-  near(p.full.contrib, 3000, 0.01); near(p.partial.contrib, 1000, 0.01); near(p.partial.kids_pay, 20000); near(p.rotc.leftover, 20000);
+test("retirement: matches a separately written Python model for an invented household; grows from the mix held", () => {
+  const T = { start_year: 2026, stocks_start: 80, end_year: 2046, stocks_end: 40 };
+  const s = P.merged({ retirement: { spend: 80000, retire_year: 2046, contrib: 15000, you_medicare: 2046, spouse_medicare: 2048 },
+    rental: { rent_monthly: 2000, upkeep_pct: 10, pi_monthly: 900, escrow_monthly: 400, payoff: "2047-06" }, social_security: { you: 30000, you_start: 2049, spouse: 18000, spouse_start: 2051 } });
+  const i = { balance: 300000, pretax_share: 0.6, contrib: 0, target: T }, r = P.retirement({ ...i, now: P.yearFrac("2026-07-01"), stocks_now: 0.55 }, s);
+  near(r.need, 1670513, 2); near(r.cases.base.projected, 1006002, 2); near(r.projected_at_target, 1037996, 2);
+  const over = P.retirement({ ...i, now: 2027, stocks_now: 0.95 }, s), at = P.retirement({ ...i, now: 2027, stocks_now: null }, s);
+  near(over.cases.base.projected, at.cases.base.projected, 0.01);   // holding more stock than planned isn't rewarded
+  const f = d => P.retirement({ ...i, now: P.yearFrac(d), stocks_now: 0.55 }, s).cases.base.funded;
+  assert.ok(Math.abs(f("2026-12-31") - f("2027-01-01")) < 0.001, "no drop overnight on January 1");
+});
+
+test("college: need is the years of growing cost; scenarios line up; timed to the fall", () => {
+  const c = { ...P.DEFAULTS.college, cost: 10000, growth_real: 0, years: 4, return_real: 0, spread: 0 }, y = 10 + P.FALL;
+  const p = P.college({ balance: 10000, contrib: 1000, now: 2026 }, c, { code: "XX", start: 2036 }, 50);
+  near(p.need, 40000); near(p.pace.projected, 10000 + 1000 * y); near(p.stop.projected, 10000); near(p.stop.kids_pay, 30000);
+  near(p.full.contrib, 30000 / y, 0.01); near(p.partial.contrib, 10000 / y, 0.01); near(p.partial.kids_pay, 20000); assert.equal(p.years, 4);
+  const e = P.college({ balance: 0, contrib: 0, now: 2026 }, { ...c, growth_real: 2 }, { start: 2036 });
+  near(e.per_year[0], 10000 * Math.pow(1.02, y)); near(e.per_year[1] / e.per_year[0], 1.02, 1e-9);
 });
 
 test("API: goals inputs, settings validation and saved scenarios; viewers can't change them", async () => {
@@ -71,6 +90,8 @@ test("API: goals inputs, settings validation and saved scenarios; viewers can't 
   };
   const g = (await call("/api/goals")).data;
   assert.ok(g.retirement.balance > 0); assert.ok(g.retirement.pretax_share > 0 && g.retirement.pretax_share < 1);
+  assert.equal(g.retirement.stocks_now, null, "sample funds have no profiles, so growth follows the target");
+  assert.ok(g.now >= g.year && g.now < g.year + 1);
   assert.equal(g.college.length, 3); assert.ok(g.college.every(c => c.accounts === 2 && c.balance > 0));
   assert.equal(g.settings.retirement.spend, 100000); assert.equal(g.settings.rental.rent_monthly, null);
 
