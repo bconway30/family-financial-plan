@@ -104,3 +104,44 @@ test("runSync: a used token reports a clear error; no key or connection means no
   assert.equal(n.last_status, "not_connected");
   assert.equal((await keyFromToken("abc")).length, 44, "32-byte key");
 });
+
+const NOW = Date.parse("2026-12-31T14:49:00Z"), TOKEN = Buffer.from("https://bridge.example/claim/abc").toString("base64");
+async function flaky(answers, { env = makeEnv(), now = NOW } = {}) {          // answers: Responses or Errors, then the normal bank
+  await ensureSetup(env);
+  const bank = fakeBank(), waits = [], logs = [], seen = [];
+  const fetcher = async (url, opt) => { if (url.includes("/claim/") || !answers.length) return bank.fetcher(url, opt);
+    seen.push(opt); const a = answers.shift(); if (a instanceof Error) throw a; return a; };
+  const s = await runSync({ q: qOf(env), setupToken: TOKEN, fetcher, log: m => logs.push(m), now, wait: async n => { waits.push(n); } });
+  return { s, env, waits, logs: logs.join("\n"), seen, status: await syncStatus(env) };
+}
+const notReady = () => new Response("", { status: 307, headers: { location: "https://bridge.example/simplefin/accounts" } });
+
+test("sync waits and asks again while SimpleFIN isn't ready, unreachable or failing", async () => {
+  const r = await flaky([notReady(), new TypeError("fetch failed"), new Response("", { status: 503 })]);
+  assert.equal(r.s.last_status, "ok"); assert.ok(r.s.added > 0); assert.deepEqual(r.waits, [10, 20, 40]);
+  assert.ok(r.seen.every(o => o.redirect === "manual"), "redirects are never followed");
+});
+
+test("a failed sync is saved: status, reason and time show in the app, and the last good sync and connection are kept", async () => {
+  const good = await flaky([], { now: NOW - 86400e3 });
+  const r = await flaky(Array.from({ length: 6 }, notReady), { env: good.env });
+  assert.equal(r.waits.length, 5, "six tries at most"); assert.equal(r.seen.length, 6);
+  assert.deepEqual([r.status.status, r.status.connected, r.status.last_run, r.status.last_ok], ["error", true, new Date(NOW).toISOString(), new Date(NOW - 86400e3).toISOString()]);
+  assert.match(r.status.errors[0], /still collecting data from your banks/);
+  const again = await flaky([], { env: good.env, now: NOW + 3600e3 });
+  assert.equal(again.status.status, "ok"); assert.deepEqual(again.status.errors, []);
+});
+
+test("sync stops at once when waiting won't help, and a first-time failure keeps the one-use connection", async () => {
+  for (const [a, m] of [[new Response("", { status: 429 }), /daily request limit/], [new Response("", { status: 402 }), /needs payment/], [new Response("", { status: 403 }), /refused/],
+    [new Response("", { status: 302, headers: { location: "https://elsewhere.example/x" } }), /different address/]]) {
+    const r = await flaky([a]); assert.equal(r.waits.length, 0); assert.match(r.status.errors[0], m); assert.equal(r.status.connected, true);
+  }
+});
+
+test("an unexpected error is recorded without repeating its text", async () => {
+  const env = makeEnv(); await ensureSetup(env); const q = qOf(env), logs = [];
+  const s = await runSync({ q: async (sql, p) => { if (/FROM budget_rules/.test(sql)) throw new Error("secret https://user:pw@host"); return q(sql, p); }, setupToken: TOKEN, fetcher: fakeBank().fetcher, log: m => logs.push(m), now: NOW });
+  assert.equal(s.last_status, "error"); const st = await syncStatus(env);
+  assert.match(st.errors[0], /stopped unexpectedly/); assert.ok(!(JSON.stringify(st) + logs.join()).includes("user:pw"));
+});

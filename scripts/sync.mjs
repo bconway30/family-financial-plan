@@ -59,7 +59,28 @@ export function readAccountSet(set) {
   return { accounts, txns, errors, failed };
 }
 
-export async function runSync({ q, setupToken, fetcher = fetch, log = console.log, now = Date.now() }) {
+// While SimpleFIN is still collecting from the banks it redirects back to the same address ("not ready yet"): wait and ask again.
+// Six tries a run over about five minutes; two scheduled runs stay well inside its limit of about 24 requests a day.
+const WAITS = [10, 20, 40, 80, 150];
+const pause = s => new Promise(r => setTimeout(r, s * 1000));
+const fail = msg => Object.assign(new Error(msg), { user: true });
+
+/** One sync. Whatever goes wrong, the failure is saved so the app can show it. */
+export async function runSync(o) {
+  try { return await syncOnce(o); }
+  catch (e) {
+    const { q, log = console.log, now = Date.now() } = o;
+    // Only messages written here reach the app and the log; anything else could repeat an address or a query.
+    const msg = e.user ? e.message : "The sync stopped unexpectedly. The next scheduled run will try again.";
+    log(`bank sync error: ${msg}${e.user ? "" : ` (${e.name})`}`);
+    const rows = await q("SELECT data FROM sync_state WHERE key = 'simplefin'");
+    const s = { ...(rows.length ? JSON.parse(rows[0].data) : {}), last_run: new Date(now).toISOString(), last_status: "error", errors: [msg], added: 0, skipped_uploaded: 0 };
+    await q("INSERT INTO sync_state (key, data) VALUES ('simplefin', ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data", [JSON.stringify(s)]);
+    return s;
+  }
+}
+
+async function syncOnce({ q, setupToken, fetcher = fetch, log = console.log, now = Date.now(), wait = pause }) {
   if (!setupToken || !setupToken.trim()) {
     const rows0 = await q("SELECT data FROM sync_state WHERE key = 'simplefin'");
     const st = rows0.length ? JSON.parse(rows0[0].data) : {};
@@ -82,6 +103,7 @@ export async function runSync({ q, setupToken, fetcher = fetch, log = console.lo
     if (!r.ok) return finish("error", { errors: [r.status === 403 ? "This setup token was already used or is invalid. Make a new one in SimpleFIN Bridge and replace the GitHub secret." : `Claim failed (${r.status}).`] });
     state.access = await seal((await r.text()).trim(), key);
     state.token_fp = await sha256(setupToken.trim());
+    await save(state);                                   // a setup token works once, so keep the connection before anything else can fail
     log("bank sync: connected a new SimpleFIN setup token");
   }
   if (!state.access) return finish("not_connected", { errors: [] });
@@ -97,11 +119,30 @@ export async function runSync({ q, setupToken, fetcher = fetch, log = console.lo
   const live = prior.filter(a => !a.last_seen || Date.parse(a.last_seen) > now - 90 * 86400e3);
   const oldest = live.length && live.every(a => a.good_through) ? live.map(a => a.good_through).sort()[0] : null;
   const since = oldest ? Math.max(full, Math.floor((Date.parse(oldest) - 7 * 86400e3) / 1000)) : full;
+  let tries = 0;                                         // shared by every request in this run
   const get = async (start, ids = []) => {
-    const r = await fetcher(`${base}/accounts?version=2&start-date=${start}${ids.map(id => "&account=" + encodeURIComponent(id)).join("")}`, { headers: { authorization: auth } });
-    if (r.status === 403) throw Object.assign(new Error("SimpleFIN refused the connection. It may have been revoked; make a new setup token."), { user: true });
-    if (!r.ok) throw Object.assign(new Error(`SimpleFIN returned ${r.status}.`), { user: true });
-    return readAccountSet(await r.json());
+    const url = `${base}/accounts?version=2&start-date=${start}${ids.map(id => "&account=" + encodeURIComponent(id)).join("")}`;
+    for (;;) {
+      let r = null, why = "couldn't be reached";
+      try { r = await fetcher(url, { headers: { authorization: auth }, redirect: "manual", signal: AbortSignal.timeout(90000) });
+        if (r.ok) return readAccountSet(await r.json());
+      } catch { r = null; }                              // no connection, timed out, or the answer was cut off
+      if (r) {
+        if (r.status === 402) throw fail("SimpleFIN says the subscription needs payment. Sign in to SimpleFIN Bridge to renew it.");
+        if (r.status === 403) throw fail("SimpleFIN refused the connection. It may have been revoked; make a new setup token.");
+        if (r.status === 429) throw fail("SimpleFIN's daily request limit was reached. The next scheduled run will try again.");
+        if (r.status >= 300 && r.status < 400) {
+          const to = r.headers.get("location");
+          // Never followed: the credential only ever goes to the saved address.
+          if (to && new URL(to, url).origin !== new URL(url).origin) throw fail("SimpleFIN pointed to a different address, so the sync stopped.");
+          why = "was still collecting data from your banks";
+        } else if (r.status >= 500) why = "had a problem on its side";
+        else throw fail(`SimpleFIN returned ${r.status}.`);
+      }
+      if (tries >= WAITS.length) throw fail(`SimpleFIN ${why}. The next scheduled run will try again.`);
+      log(`bank sync: SimpleFIN ${why}; waiting ${WAITS[tries]} seconds`);
+      await wait(WAITS[tries++]);
+    }
   };
   let set;
   const known = new Map(prior.map(x => [x.sfin_id, x.label]));

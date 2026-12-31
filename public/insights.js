@@ -21,6 +21,7 @@ export function attention({ accounts, budget, sync, mix, all, today, canEdit = t
   if (sync && sync.connected) {
     const late = lateAccounts(sync, today);
     if (sync.last_run && daysOld(sync.last_run, today) >= 2) add(`Bank sync hasn't run since ${shortDay(sync.last_run)}`, "#budget");
+    else if (sync.status === "error") add(`The last bank sync failed (${shortDay(sync.last_run)})`, "#budget");
     else if (late.length) add(`${list(late.map(a => a.label))} ${late.length === 1 ? "hasn't" : "haven't"} updated since ${shortDay(late.map(a => a.good_through).sort()[0])}`, "#budget");
     else if (sync.status !== "ok" && sync.status !== "never") add("The last bank sync had a problem", "#budget");
   }
@@ -62,6 +63,7 @@ export function freshness(sync, lastDate, today, when) {
   if (!sync || !sync.connected) return { text: (lastDate ? `Latest transaction ${shortDay(lastDate)}. ` : "") + "Purchases made since your last upload aren't counted.", warn: false };
   const late = lateAccounts(sync, today), at = sync.last_ok || sync.last_run;
   if (late.length) return { warn: true, text: `May be too high: ${late.map(a => `${a.label} hasn't updated since ${shortDay(a.good_through)}`).join("; ")}.` };
+  if (sync.status === "error") return { warn: true, text: `May be too high: the last sync failed${sync.last_ok ? `, so this is as of ${when(sync.last_ok)}` : ""}.` };
   if (at && daysOld(at, today) >= 2) return { warn: true, text: `May be too high: the last good bank sync was ${when(at)}.` };
   return { warn: false, text: (at ? `As of ${when(at)}. ` : "") + "Pending purchases aren't counted until they post, so you may have a little less." };
 }
