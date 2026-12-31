@@ -22,6 +22,9 @@ test("attention: empty when all is well; ordered by importance; viewers don't ge
   assert.deepEqual(Say.attention({ today: T }), []);                                    // nothing loaded: no crash
   assert.match(Say.attention({ ...good, sync: { ...ok, last_run: "2026-12-25T11:30:00Z" } })[0].text, /hasn't run since Dec 25/);
   assert.match(Say.attention({ ...good, sync: { ...ok, status: "partial" } })[0].text, /had a problem/);
+  const failed = { ...ok, status: "error", last_run: "2026-12-28T14:49:00Z", accounts: [{ label: "Card A", good_through: "2026-12-20" }] };
+  assert.deepEqual(Say.attention({ ...good, sync: failed }).map(x => x.text), ["The last bank sync failed (Dec 28)"]);
+  assert.match(Say.freshness({ ...failed, accounts: [] }, null, T, t => "Dec 28, 1:30 AM").text, /the last sync failed, so this is as of Dec 28, 1:30 AM/);
   assert.deepEqual(Say.attention({ ...good, sync: { connected: false, status: "never", accounts: [] } }), []);
 });
 

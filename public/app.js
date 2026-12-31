@@ -927,7 +927,7 @@ function syncCard(sy) {
   const head = el("h2", { textContent: "Bank sync" });
   if (!sy.connected) return [head, el("p", { className: "sub", textContent: sy.errors.length ? sy.errors[0] : "Not connected yet. Once the SimpleFIN setup token is saved as a GitHub secret, the nightly job connects and brings in transactions." })];
   return [head,
-    el("p", { className: "sub" + (sy.status === "ok" ? "" : " warn"), textContent: `Last run ${when(sy.last_run)} · ${sy.status === "ok" ? "OK" : sy.status}` +
+    el("p", { className: "sub" + (sy.status === "ok" ? "" : " warn"), textContent: `Last run ${when(sy.last_run)} · ${({ ok: "OK", partial: "finished with problems", error: "failed" }[sy.status] || sy.status)}` +
       (sy.added !== null ? ` · ${sy.added} new` : "") + (sy.skipped_uploaded ? ` · ${sy.skipped_uploaded} already uploaded` : "") }),
     ...sy.errors.map(e => el("p", { className: "sub warn", textContent: e })),
     el("ul", { className: "list" }, sy.accounts.map(a => el("li", {}, el("div", { className: "who" }, el("b", { textContent: a.label }),
